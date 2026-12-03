@@ -133,6 +133,8 @@ public class LookupServer {
             home.setInitParameter("dirAllowed", "false");
             context.setWelcomeFiles(new String[] { "index.html" });
             context.addServlet(home, "/");
+        } else {
+            context.addServlet(RootServlet.class, "/");
         }
 
         server.setHandler(context);

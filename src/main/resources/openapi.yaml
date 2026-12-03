@@ -23,8 +23,18 @@ info:
     to index runs started after the change. To apply new queries to existing documents, start
     an index run.
 
-    Typical first use: `PUT /api/settings/dataSource`, then `POST /api/fields` for each field,
-    then `POST /api/index/rebuild`, then `GET /api/search?query=...`.
+    Typical first use:
+    1. `PUT /api/settings/dataSource` (e.g. `{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}`);
+    2. `POST /api/fields` for each field; set `search.queryByDefault: true` on the fields that
+       the `query` parameter should search (the default is false);
+    3. `POST /api/index/run` with `values=<document URIs>` to index a few documents, or
+       `POST /api/index/rebuild` to index everything the queries return. On a large endpoint
+       such as DBpedia a rebuild without `LIMIT` in the queries is unbounded: start with
+       `values`;
+    4. `GET /api/search?query=...`.
+
+    Index requests block until the run is finished, which can take minutes on a slow
+    endpoint: use a generous client timeout and do not retry a request that is still running.
 
     Request bodies of the configuration endpoints may be JSON or YAML. The write endpoints are
     not authenticated: do not expose them publicly.
@@ -232,7 +242,7 @@ paths:
                         aliases:
                         - name
                       queries:
-                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }'
+                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = ''en'') #VALUES# }'
                     - name: type
                       type: string
                       search:
@@ -252,7 +262,9 @@ paths:
       summary: Define a new field.
       description: |
         Creates one field from the body (JSON or YAML), which must contain its `name`. Omitted
-        values take their defaults. Only changes the configuration: nothing is indexed. To
+        values take their defaults; note that `search.queryByDefault` defaults to false, so a
+        field is only searched by the `query` parameter if you set it to true (it can always be
+        searched by name, `<field>=...`). Only changes the configuration: nothing is indexed. To
         fill the new field, start an index run (`runIndex` with `fields=<name>`, or
         `rebuildIndex`). Queries are validated; a query without `#VALUES#` is accepted with a
         warning, because index runs for single documents cannot restrict it.
@@ -278,8 +290,9 @@ paths:
                     weight: 10
                     queryByDefault: true
                     highlight: true
+                    aliases: [name]
                   queries:
-                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
       responses:
         '201':
           description: The field was created. `Location` points to it.
@@ -311,7 +324,7 @@ paths:
                         aliases:
                         - name
                       queries:
-                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }'
+                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = ''en'') #VALUES# }'
                     warnings: []
                 createdWithWarning:
                   summary: Created, but a query cannot be restricted to documents
@@ -323,8 +336,8 @@ paths:
                         weight: 1
                         queryByDefault: false
                         required: false
-                        exact: false
-                        tokenize: true
+                        exact: true
+                        tokenize: false
                         allowPartialMatch: false
                         highlight: false
                         aliases: []
@@ -412,7 +425,7 @@ paths:
                     queryByDefault: true
                     highlight: true
                   queries:
-                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
           application/yaml:
             schema:
               $ref: '#/components/schemas/Field'
@@ -450,7 +463,7 @@ paths:
                         aliases:
                         - name
                       queries:
-                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }'
+                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = ''en'') #VALUES# }'
                     warnings: []
         '400':
           description: The body is not a valid field, or it renames the field. The previous definition stays active.
@@ -723,7 +736,9 @@ paths:
       description: |
         Runs field queries against the data source and writes the results. Waits until other
         index operations are done and uses the configuration that was active when the request
-        arrived.
+        arrived. The response is sent when the run is finished, which can take minutes on a slow
+        data source: use a generous client timeout and do not retry a request that is still
+        running (a second run would only wait for the first).
 
         - `values` and no `fields`: each listed document is removed and rebuilt from all
           fields. A document for which no query returns anything is removed.
@@ -1140,7 +1155,7 @@ components:
           highlight: true
           aliases: [name]
         queries:
-          - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+          - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
     SparqlDataSource:
       summary: A SPARQL endpoint
       value:
@@ -1201,7 +1216,8 @@ components:
       type: string
       description: |
         How the values of a field are stored and matched:
-        - `text`: full text, split into words (default).
+        - `text`: full text, split into words (default). Searches match whole words, word
+          prefixes (`Leipz` finds `Leipzig`) and similar spellings, see the search settings.
         - `string`: one exact term per value, case-sensitive (codes, labels to match whole).
         - `uri`: like `string`, for URIs.
         - `ngram`: text split into character n-grams, for substring and autocomplete search.
@@ -1276,13 +1292,18 @@ components:
           description: |
             SPARQL SELECT queries that fill the field. Each projects exactly two named
             variables (no `*`): the first is the document URI, the second the value; names are
-            free. Put `#VALUES#` inside the WHERE clause so that runs for single documents can
-            restrict the query. The field `id` cannot have queries.
+            free. Put `#VALUES#` inside the WHERE clause, after the triple patterns that bind the
+            document variable; FILTERs may come before or after it. For a run with
+            `values=http://example.org/a`, Lookup replaces it with `VALUES ?thing { <http://example.org/a> }`
+            (on the first variable), e.g.
+            `SELECT ?thing ?name WHERE { ?thing rdfs:label ?name . FILTER(lang(?name) = 'en') VALUES ?thing { <http://example.org/a> } }`.
+            Without `values` the placeholder is removed. Queries without it cannot be
+            restricted to single documents. The field `id` cannot have queries.
           items:
             type: string
           default: []
           examples:
-            - ["SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"]
+            - ["SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"]
 
     FieldResponse:
       type: object

@@ -114,6 +114,20 @@ public class ApiDescriptionTest {
     }
 
     @Test
+    public void rootPointsToTheApi() throws Exception {
+        for (String path : List.of("/", "/api/")) {
+            HttpResponse<String> response = lookup.get(path);
+            assertEquals(path, 302, response.statusCode());
+            assertEquals("/api", response.headers().firstValue("Location").get());
+            assertEquals(ServiceDescriptionLinkFilter.LINK, response.headers().firstValue("Link").get());
+        }
+        HttpResponse<String> unknown = lookup.get("/openapi.json");
+        assertEquals(404, unknown.statusCode());
+        assertTrue(unknown.body(), unknown.body().contains("/api"));
+        assertEquals(ServiceDescriptionLinkFilter.LINK, unknown.headers().firstValue("Link").get());
+    }
+
+    @Test
     public void uiAssetsRejectTraversal() throws Exception {
         assertEquals(404, lookup.get("/api/ui/..%2F..%2Fopenapi.yaml").statusCode());
         assertEquals(404, lookup.get("/api/ui/nope.js").statusCode());
