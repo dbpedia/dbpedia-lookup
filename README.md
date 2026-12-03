@@ -28,14 +28,14 @@ documentation, or fetch it as OpenAPI (`curl http://localhost:8082/api`). Then c
 the index over HTTP:
 
 ```
-# 1. Where index runs read data from
-curl -X PUT http://localhost:8082/api/config/dataSource -H 'Content-Type: application/json'   -d '{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}'
+# 1. Where index runs read data from, under a name of your choice
+curl -X PUT http://localhost:8082/api/config/dataSources/dbpedia -H 'Content-Type: application/json' \
+  -d '{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}'
 
-# 2. A field: how it is searched and which SPARQL query fills it
-curl -X POST http://localhost:8082/api/config/fields -H 'Content-Type: application/json' -d '{
-  "name": "label",
+# 2. A field: how it is searched and which SPARQL query fills it, from which data source
+curl -X PUT http://localhost:8082/api/config/fields/label -H 'Content-Type: application/json' -d '{
   "search": {"queryByDefault": true, "highlight": true},
-  "queries": ["SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = \"en\") #VALUES# } LIMIT 1000"]
+  "queries": [{"source": "dbpedia", "query": "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = \"en\") #VALUES# } LIMIT 1000"}]
 }'
 
 # The LIMIT keeps a rebuild bounded: without it, a rebuild would index every English label in DBpedia

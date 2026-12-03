@@ -1,7 +1,7 @@
 # Indexing
 
 Lookup fills its index by running the SPARQL queries of the defined fields against the
-configured data source. Fields and data source are set up as described in
+configured data sources. Fields and data sources are set up as described in
 [server.md](./server.md); the full API reference is at `GET /api`.
 
 A Lucene index is a collection of documents. Each document has an `id` (the URI of the
@@ -17,7 +17,23 @@ variables:
 2. the **second** is the value.
 
 The variable names are free. A field can have several queries (for example one per source
-property); their values are combined.
+property, or one per data source); their values are combined.
+
+Each query runs against the data source named by its `source`. While there is only one data
+source, `source` may be left out:
+
+```yaml
+fields:
+  label:
+    queries:
+      - source: dbpedia
+        query: "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . #VALUES# }"
+      - source: local
+        query: "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2004/02/skos/core#prefLabel> ?label . #VALUES# }"
+```
+
+Documents are identified by their URI, so values from different data sources end up in the same
+document when the URIs match.
 
 ```sparql
 SELECT ?resource ?label WHERE {
@@ -41,7 +57,7 @@ block, after the triple patterns that bind the document variable.
 A query without `#VALUES#` is accepted with a warning: it cannot be restricted to single
 documents (see [Runs](#runs)).
 
-In YAML (config files, YAML bodies), quote queries or use a block scalar (`>` or `|`): a `#`
+In YAML (`config.yml`), quote queries or use a block scalar (`>` or `|`): a `#`
 after a space starts a YAML comment and would cut off `#VALUES#` and everything after it.
 
 ### Values and types
@@ -53,7 +69,7 @@ skipped and counted in the run report's warnings.
 
 ### Testing queries
 
-Run each query against the data source before adding it, for a SPARQL endpoint for example in
+Run each query against its data source before adding it, for a SPARQL endpoint for example in
 its web interface. The result has two columns; the first becomes the document, the second the
 value. Without `#VALUES#` replaced, the query returns all pairs, so add a `LIMIT` while testing.
 
@@ -98,6 +114,9 @@ Fields without queries are never emptied by a run, unless they are named in `fie
 Rejected with 400, before anything is indexed: unknown field names, `values` that are not
 absolute URIs, and the form field `config` of Lookup 1.x. Rejected with 409: no data source.
 
+A data source that cannot be opened (for example an unreachable file) fails only the queries
+that run against it; the report shows the error for each of them.
+
 ### `POST /api/index/rebuild`
 
 Removes all documents and runs all queries without restriction. Use it to fill a new index and
@@ -122,9 +141,9 @@ Removes all documents. Fields and settings are kept, also across restarts.
   "documents": { "written": 1250, "deleted": 3 },
   "fields": [
     { "name": "label", "queries": [
-        { "query": 0, "bindings": 1250, "durationMs": 840 },
-        { "query": 1, "bindings": 0, "durationMs": 12, "error": "QueryExceptionHTTP: Bad Request" } ] },
-    { "name": "type", "queries": [ { "query": 0, "skipped": true, "bindings": 0, "durationMs": 0 } ] }
+        { "query": 0, "source": "dbpedia", "bindings": 1250, "durationMs": 840 },
+        { "query": 1, "source": "dbpedia", "bindings": 0, "durationMs": 12, "error": "QueryExceptionHTTP: Bad Request" } ] },
+    { "name": "type", "queries": [ { "query": 0, "source": "dbpedia", "skipped": true, "bindings": 0, "durationMs": 0 } ] }
   ],
   "warnings": ["type[0]: skipped, the query has no #VALUES# and cannot be restricted to the run's documents; the field keeps its values in those documents"],
   "durationMs": 1320
@@ -135,8 +154,8 @@ Removes all documents. Fields and settings are kept, also across restarts.
   the other queries are indexed.
 * `documents.written`: documents created or replaced; `documents.deleted`: documents removed
   because nothing was returned for them.
-* per field and query (by position in `queries`): result rows written (`bindings`), duration,
-  and the data source's error if it failed.
+* per field and query (by position in `queries`): the data source it ran against, result rows
+  written (`bindings`), duration, and the data source's error if it failed.
 
 ## Example
 
@@ -162,17 +181,17 @@ It now lives in the Lookup configuration:
 
 | 1.x indexer config | Now |
 |---|---|
-| `indexMode: INDEX_SPARQL_ENDPOINT`, `sparqlEndpoint` | `dataSource: {mode: sparql, sparqlEndpoint}` |
-| `indexMode: INDEX_ON_DISK`, `tdbPath` | `dataSource: {mode: tdb, tdbPath}` |
-| `indexMode: BUILD_AND_INDEX_ON_DISK` | `dataSource: {mode: tdb_build, ...}` |
-| `indexMode: INDEX_IN_MEMORY` | `dataSource: {mode: memory, ...}` |
-| `indexFields[].fieldName`, `query` | a field with that `name` and the query in `queries` |
+| `indexMode: INDEX_SPARQL_ENDPOINT`, `sparqlEndpoint` | a data source with `mode: sparql` and `sparqlEndpoint` |
+| `indexMode: INDEX_ON_DISK`, `tdbPath` | a data source with `mode: tdb` and `tdbPath` |
+| `indexMode: BUILD_AND_INDEX_ON_DISK` | a data source with `mode: tdb_build` |
+| `indexMode: INDEX_IN_MEMORY` | a data source with `mode: memory` |
+| `indexFields[].fieldName`, `query` | a field of that name with the query in `queries` |
 | `indexFields[].documentVariable` | not needed: the first projected variable is the document |
 | `indexFields[].type` | the field's `type` |
 | form field `config` | removed; send only `values` and `fields` |
 
-Set the data source with `PUT /api/config/dataSource`, add queries to the fields with
-`PUT /api/config/fields/{name}` (or create them with `POST /api/config/fields`), then send index requests
+Add the data source with `PUT /api/config/dataSources/{name}`, create or replace the fields
+with their queries with `PUT /api/config/fields/{name}`, then send index requests
 with only `values` and `fields`. Alternatively, write the data source and the fields with their
 queries into `config.yml` in the data directory while Lookup is stopped.
 

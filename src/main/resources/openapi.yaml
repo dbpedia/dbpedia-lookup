@@ -10,29 +10,31 @@ info:
 
     How the pieces fit together:
 
-    1. **Fields** (`/api/config/fields`) define what the index holds: per field a `name`, a storage
-       `type`, default `search` behaviour and a list of SPARQL `queries` that fill it.
-    2. **Settings** (`/api/config/dataSource`, `/api/config/search`) hold the data source
-       (where index runs read data from: a SPARQL endpoint, a TDB2 database or RDF files) and
-       the global search settings. `GET /api/config` returns the whole configuration (data
-       source, search settings and fields) in one document.
-    3. **Index operations** (`/api/index/...`) run the field queries against the data source
+    1. **Data sources** (`/api/config/dataSources/{name}`) say where index runs read data
+       from: a SPARQL endpoint, a TDB2 database or RDF files. There can be several.
+    2. **Fields** (`/api/config/fields/{name}`) define what the index holds: per field a
+       storage `type`, default `search` behaviour and a list of SPARQL `queries` that fill it.
+       Each query names its data source with `source`.
+    3. **Search settings** (`/api/config/search`) are the global search defaults.
+       `GET /api/config` returns the whole configuration in one document; the paths mirror
+       it, so `/api/config/fields/label` is `fields.label`.
+    4. **Index operations** (`/api/index/...`) run each field query against its data source
        and write documents. Only index operations change the index.
-    4. **Search** (`/api/search`) queries the defined fields.
+    5. **Search** (`/api/search`) queries the defined fields.
 
     The configuration is kept in `config.yml` in the data directory: Lookup reads it at
     startup and writes every change made over this API back to it, so the file and the
     running server always agree.
 
-    Changing fields or settings only changes the configuration: nothing is indexed, removed
+    Changing the configuration only changes the configuration: nothing is indexed, removed
     or marked. Search defaults apply from the next search request; `type` and `queries` apply
     to index runs started after the change. To apply new queries to existing documents, start
     an index run.
 
     Typical first use:
-    1. `PUT /api/config/dataSource` (e.g. `{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}`);
-    2. `POST /api/config/fields` for each field; set `search.queryByDefault: true` on the fields that
-       the `query` parameter should search (the default is false);
+    1. `PUT /api/config/dataSources/dbpedia` with `{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}`;
+    2. `PUT /api/config/fields/{name}` for each field; set `search.queryByDefault: true` on the
+       fields that the `query` parameter should search (the default is false);
     3. `POST /api/index/run` with `values=<document URIs>` to index a few documents, or
        `POST /api/index/rebuild` to index everything the queries return. On a large endpoint
        such as DBpedia a rebuild without `LIMIT` in the queries is unbounded: start with
@@ -42,8 +44,8 @@ info:
     Index requests block until the run is finished, which can take minutes on a slow
     endpoint: use a generous client timeout and do not retry a request that is still running.
 
-    Request bodies of the configuration endpoints may be JSON or YAML. The write endpoints are
-    not authenticated: do not expose them publicly.
+    Request bodies of the configuration endpoints are JSON (`Content-Type: application/json`).
+    The write endpoints are not authenticated: do not expose them publicly.
 
     Every response under `/api` carries `Link: </api>; rel="service-desc"` pointing to this
     document. `GET /api` returns it as JSON (default), YAML (`Accept: application/yaml`) or as
@@ -57,10 +59,10 @@ servers:
 tags:
   - name: Search
     description: Searching the index.
+  - name: Configuration
+    description: The whole configuration, the data sources and the global search settings. Changing them only changes the configuration.
   - name: Fields
     description: Field definitions. Changing them only changes the configuration.
-  - name: Settings
-    description: The whole configuration, the data source and the global search settings. Changing them only changes the configuration.
   - name: Index
     description: Operations that change the index. They run one at a time.
   - name: API
@@ -212,105 +214,185 @@ paths:
         '204':
           description: The searchers were refreshed.
 
-  /api/config/fields:
+  /api/config:
     get:
-      tags: [Fields]
-      operationId: listFields
-      summary: List all field definitions.
+      tags: [Configuration]
+      operationId: getConfiguration
+      summary: Get the whole configuration.
       description: |
-        Returns all defined fields, sorted by name. The `ETag` header changes exactly when a
-        definition changes. Changes nothing.
+        Returns the whole configuration with an `ETag`: the `dataSources`, the `search` settings
+        and the `fields`. This is the content of `config.yml` in the data directory, so the
+        response can be saved as `config.yml` to set up another Lookup. Changes nothing. Each
+        part is changed on its own: `createOrReplaceDataSource`, `updateSearchSettings`, `createOrReplaceField`.
+        The paths mirror this document: `/api/config/fields/label` is `fields.label`.
       responses:
         '200':
-          description: All field definitions.
+          description: The whole configuration.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Field'
+                $ref: '#/components/schemas/Configuration'
               examples:
-                fields:
+                configuration:
+                  summary: Labels from DBpedia and codes from a local TDB2 database
                   value:
-                    - name: label
-                      type: text
-                      search:
-                        weight: 10
-                        queryByDefault: true
-                        required: false
-                        exact: false
-                        tokenize: true
-                        allowPartialMatch: false
-                        highlight: true
-                        aliases:
-                        - name
-                      queries:
-                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = ''en'') #VALUES# }'
-                    - name: type
-                      type: string
-                      search:
-                        weight: 1
-                        queryByDefault: false
-                        required: false
-                        exact: true
-                        tokenize: false
-                        allowPartialMatch: false
-                        highlight: false
-                        aliases: []
-                      queries:
-                        - "SELECT ?s ?t WHERE { ?s <http://example.org/type> ?t . #VALUES# }"
-    post:
-      tags: [Fields]
-      operationId: createField
-      summary: Define a new field.
+                    dataSources:
+                      dbpedia:
+                        mode: sparql
+                        sparqlEndpoint: https://dbpedia.org/sparql
+                      local:
+                        mode: tdb
+                        tdbPath: /data/tdb
+                    search:
+                      exactMatchBoost: 10
+                      prefixMatchBoost: 7
+                      fuzzyMatchBoost: 1
+                      fuzzyEditDistance: 2
+                      fuzzyPrefixLength: 2
+                      maxResults: 100
+                      maxResultsCap: 0
+                      minScore: 0
+                      format: JSON
+                      boostFormula: null
+                    fields:
+                      label:
+                        type: text
+                        search:
+                          weight: 10
+                          queryByDefault: true
+                        queries:
+                          - source: dbpedia
+                            query: "SELECT ?s ?name WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
+                      code:
+                        type: string
+                        search:
+                          weight: 5
+                          queryByDefault: true
+                        queries:
+                          - source: local
+                            query: "SELECT ?s ?code WHERE { ?s <http://example.org/code> ?code . #VALUES# }"
+                fresh:
+                  summary: A fresh Lookup, before anything was configured
+                  value:
+                    dataSources: {}
+                    search:
+                      exactMatchBoost: 10
+                      prefixMatchBoost: 7
+                      fuzzyMatchBoost: 1
+                      fuzzyEditDistance: 2
+                      fuzzyPrefixLength: 2
+                      maxResults: 100
+                      maxResultsCap: 0
+                      minScore: 0
+                      format: JSON
+                      boostFormula: null
+                    fields: {}
+
+  /api/config/dataSources:
+    get:
+      tags: [Configuration]
+      operationId: listDataSources
+      summary: List all data sources.
       description: |
-        Creates one field from the body (JSON or YAML), which must contain its `name`. Omitted
-        values take their defaults; note that `search.queryByDefault` defaults to false, so a
-        field is only searched by the `query` parameter if you set it to true (it can always be
-        searched by name, `<field>=...`). Only changes the configuration: nothing is indexed. To
-        fill the new field, start an index run (`runIndex` with `fields=<name>`, or
-        `rebuildIndex`). Queries are validated; a query without `#VALUES#` is accepted with a
-        warning, because index runs for single documents cannot restrict it.
+        Returns all data sources as a map from name to definition, with an `ETag`. Changes
+        nothing. Field queries name the data source they run against with `source`.
+      responses:
+        '200':
+          description: All data sources by name; `{}` if none is defined.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/DataSource'
+              examples:
+                two:
+                  value:
+                    dbpedia:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                    local:
+                      mode: tdb
+                      tdbPath: /data/tdb
+
+  /api/config/dataSources/{name}:
+    parameters:
+      - $ref: '#/components/parameters/DataSourceName'
+    get:
+      tags: [Configuration]
+      operationId: getDataSource
+      summary: Get one data source.
+      description: Returns the definition of one data source with an `ETag`. Changes nothing.
+      responses:
+        '200':
+          description: The data source.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataSource'
+              examples:
+                sparql:
+                  $ref: '#/components/examples/SparqlDataSource'
+        '404':
+          $ref: '#/components/responses/DataSourceNotFound'
+    put:
+      tags: [Configuration]
+      operationId: createOrReplaceDataSource
+      summary: Create or replace a data source.
+      description: |
+        Creates the data source `name` (201) or replaces it (200) with the body. Applies to
+        index runs started after the change; nothing is indexed now. A query without `source`
+        runs against the only data source, so adding a second one while such queries exist is
+        rejected with 409: give those queries a `source` first. Send `If-None-Match: *` to only
+        create, `If-Match` to only replace.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IfNoneMatch'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Field'
+              $ref: '#/components/schemas/DataSource'
             examples:
-              label:
-                $ref: '#/components/examples/LabelField'
-          application/yaml:
-            schema:
-              $ref: '#/components/schemas/Field'
-            examples:
-              label:
-                summary: The same field as YAML (quote queries, a `#` after a space starts a YAML comment)
-                value: |
-                  name: label
-                  type: text
-                  search:
-                    weight: 10
-                    queryByDefault: true
-                    highlight: true
-                    aliases: [name]
-                  queries:
-                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
+              sparql:
+                $ref: '#/components/examples/SparqlDataSource'
+              memory:
+                summary: RDF files loaded into memory for each run
+                value:
+                  mode: memory
+                  dataPath: /data/rdf
       responses:
-        '412':
-          $ref: '#/components/responses/PreconditionFailed'
-        '500':
-          $ref: '#/components/responses/NotStored'
+        '200':
+          description: The data source was replaced.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataSourceResponse'
+              examples:
+                replaced:
+                  value:
+                    dataSource:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                    warnings: []
         '201':
-          description: The field was created. `Location` points to it.
+          description: The data source was created. `Location` points to it.
           headers:
             Location:
-              description: Path of the new field, `/api/config/fields/{name}`.
+              description: Path of the new data source, `/api/config/dataSources/{name}`.
               schema:
                 type: string
             ETag:
@@ -318,12 +400,180 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/FieldResponse'
+                $ref: '#/components/schemas/DataSourceResponse'
               examples:
                 created:
                   value:
-                    field:
-                      name: label
+                    dataSource:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                    warnings: []
+        '400':
+          description: The body or the name is invalid. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                missingEndpoint:
+                  value:
+                    errors: ["dataSources.dbpedia.sparqlEndpoint: mode sparql needs an http or https URL"]
+                    warnings: []
+        '409':
+          description: Queries without `source` would have more than one data source to choose from. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                ambiguous:
+                  value:
+                    errors: ["label[0]: there are several data sources [dbpedia, local], name the one this query runs against with source"]
+                    warnings: []
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/NotStored'
+    delete:
+      tags: [Configuration]
+      operationId: deleteDataSource
+      summary: Remove a data source.
+      description: |
+        Removes the data source. Rejected with 409 while queries still run against it: change
+        or remove those queries first. The index is not changed.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: The data source was removed.
+        '404':
+          $ref: '#/components/responses/DataSourceNotFound'
+        '409':
+          description: Queries still run against this data source. Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                used:
+                  value:
+                    errors: ["data source 'dbpedia' is used by label[0]; change or delete those queries first (PUT or DELETE /api/config/fields/{name})"]
+                    warnings: []
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '500':
+          $ref: '#/components/responses/NotStored'
+
+  /api/config/search:
+    get:
+      tags: [Configuration]
+      operationId: getSearchSettings
+      summary: Get the global search settings.
+      description: Returns the `search` settings with an `ETag`. Changes nothing.
+      responses:
+        '200':
+          description: The search settings.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSettings'
+              examples:
+                defaults:
+                  $ref: '#/components/examples/DefaultSearchSettings'
+    put:
+      tags: [Configuration]
+      operationId: updateSearchSettings
+      summary: Replace the global search settings.
+      description: |
+        Replaces the `search` settings with the body; omitted values are reset to their
+        defaults. Applies from the next search request. The index, the data sources and the
+        fields are unchanged.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchSettings'
+            examples:
+              fewerResults:
+                value:
+                  maxResults: 20
+                  maxResultsCap: 100
+                  format: JSON
+      responses:
+        '200':
+          description: The search settings were replaced.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSettingsResponse'
+              examples:
+                set:
+                  value:
+                    search:
+                      exactMatchBoost: 10
+                      prefixMatchBoost: 7
+                      fuzzyMatchBoost: 1
+                      fuzzyEditDistance: 2
+                      fuzzyPrefixLength: 2
+                      maxResults: 100
+                      maxResultsCap: 0
+                      minScore: 0
+                      format: JSON
+                      boostFormula: null
+                    warnings: []
+        '400':
+          description: The body is invalid. The previous settings stay active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                badFormat:
+                  value:
+                    errors: ["search.format: unknown format 'CSV', use one of [JSON, JSON_FULL, JSON_RAW, XML]"]
+                    warnings: []
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/NotStored'
+
+  /api/config/fields:
+    get:
+      tags: [Fields]
+      operationId: listFields
+      summary: List all field definitions.
+      description: |
+        Returns all fields as a map from name to definition, in the order they were defined.
+        The `ETag` header changes exactly when a definition changes. Changes nothing.
+      responses:
+        '200':
+          description: All fields by name; `{}` if none is defined.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: '#/components/schemas/Field'
+              examples:
+                fields:
+                  value:
+                    label:
                       type: text
                       search:
                         weight: 10
@@ -333,16 +583,11 @@ paths:
                         tokenize: true
                         allowPartialMatch: false
                         highlight: true
-                        aliases:
-                        - name
+                        aliases: [name]
                       queries:
-                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = ''en'') #VALUES# }'
-                    warnings: []
-                createdWithWarning:
-                  summary: Created, but a query cannot be restricted to documents
-                  value:
-                    field:
-                      name: type
+                        - source: dbpedia
+                          query: "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
+                    type:
                       type: string
                       search:
                         weight: 1
@@ -353,37 +598,9 @@ paths:
                         allowPartialMatch: false
                         highlight: false
                         aliases: []
-                      queries: ["SELECT ?s ?t WHERE { ?s a ?t }"]
-                    warnings:
-                      - "type[0]: the query has no #VALUES#, so index runs for single documents cannot restrict it"
-        '400':
-          description: The body is not a valid field. Nothing was created.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              examples:
-                invalid:
-                  value:
-                    errors:
-                      - "x: unknown type 'fulltext', use one of text, string, uri, ngram, numeric, time, geo, stored, stored_sorted, join"
-                      - "x[0]: the query must project exactly two variables (document, value), it projects 3"
-                    warnings: []
-                missingName:
-                  value:
-                    errors: ["name: a field needs a name"]
-                    warnings: []
-        '409':
-          description: A field with this name exists. It is unchanged; use `updateField`.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              examples:
-                exists:
-                  value:
-                    errors: ["field 'label' already exists, use PUT /api/config/fields/label to change it"]
-                    warnings: []
+                      queries:
+                        - source: dbpedia
+                          query: "SELECT ?s ?t WHERE { ?s <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ?t . #VALUES# }"
 
   /api/config/fields/{name}:
     parameters:
@@ -410,19 +627,29 @@ paths:
           $ref: '#/components/responses/FieldNotFound'
     put:
       tags: [Fields]
-      operationId: updateField
-      summary: Replace the definition of an existing field.
+      operationId: createOrReplaceField
+      summary: Create or replace a field.
       description: |
-        Replaces the whole definition of the field with the body (JSON or YAML); omitted
-        values are reset to their defaults, so send the complete definition. `name` may be
-        omitted; a different `name` is rejected, because renaming is not supported (create a
-        new field and delete the old one instead).
+        Creates the field `name` (201) or replaces its whole definition (200) with the body.
+        The name is in the path, not in the body. Omitted values take their defaults, so send
+        the complete definition when replacing; note that `search.queryByDefault` defaults to
+        false, so a field is only searched by the `query` parameter if you set it to true (it
+        can always be searched by name, `<field>=...`). Renaming is not supported: create the
+        new field and delete the old one.
 
-        The change applies to later searches (search defaults, from the next request) and to
-        later index runs (`type`, `queries`). The index is not changed: documents keep their
-        current values until an index run replaces them.
+        Each query names its data source with `source`; with only one data source, `source`
+        may be left out. Queries are validated; a query without `#VALUES#` is accepted with a
+        warning, because index runs for single documents cannot restrict it.
+
+        Only changes the configuration. The change applies to later searches (search defaults,
+        from the next request) and to later index runs (`type`, `queries`).
+        The index is not changed: documents keep their current values until an index run
+        replaces them. To fill the field, start an index run (`runIndex` with `fields=<name>`,
+        or `rebuildIndex`). Send `If-None-Match: *` to only
+        create (a typo then cannot replace another field), `If-Match` to only replace.
       parameters:
         - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IfNoneMatch'
       requestBody:
         required: true
         content:
@@ -430,31 +657,17 @@ paths:
             schema:
               $ref: '#/components/schemas/Field'
             examples:
-              newWeight:
-                summary: Lower the weight of label
+              label:
+                $ref: '#/components/examples/LabelField'
+              onlyDataSource:
+                summary: A query without source, for a Lookup with one data source
                 value:
                   type: text
                   search:
-                    weight: 2
                     queryByDefault: true
-                    highlight: true
                   queries:
-                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
-          application/yaml:
-            schema:
-              $ref: '#/components/schemas/Field'
-            examples:
-              newWeight:
-                value: |
-                  type: text
-                  search:
-                    weight: 2
-                    queryByDefault: true
+                    - query: "SELECT ?s ?c WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#comment> ?c . #VALUES# }"
       responses:
-        '412':
-          $ref: '#/components/responses/PreconditionFailed'
-        '500':
-          $ref: '#/components/responses/NotStored'
         '200':
           description: The field was replaced.
           headers:
@@ -465,10 +678,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/FieldResponse'
               examples:
-                updated:
+                replaced:
                   value:
                     field:
-                      name: label
                       type: text
                       search:
                         weight: 10
@@ -478,28 +690,70 @@ paths:
                         tokenize: true
                         allowPartialMatch: false
                         highlight: true
-                        aliases:
-                        - name
+                        aliases: [name]
                       queries:
-                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = ''en'') #VALUES# }'
+                        - source: dbpedia
+                          query: "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
                     warnings: []
+        '201':
+          description: The field was created. `Location` points to it.
+          headers:
+            Location:
+              description: Path of the new field, `/api/config/fields/{name}`.
+              schema:
+                type: string
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FieldResponse'
+              examples:
+                createdWithWarning:
+                  summary: Created, but a query cannot be restricted to documents
+                  value:
+                    field:
+                      type: string
+                      search:
+                        weight: 1
+                        queryByDefault: false
+                        required: false
+                        exact: true
+                        tokenize: false
+                        allowPartialMatch: false
+                        highlight: false
+                        aliases: []
+                      queries:
+                        - query: "SELECT ?s ?t WHERE { ?s a ?t }"
+                    warnings:
+                      - "type[0]: no #VALUES#, the query cannot be restricted to the documents of an index run"
         '400':
-          description: The body is not a valid field, or it renames the field. The previous definition stays active.
+          description: The body or the name is invalid, or a query names an unknown data source. Nothing was changed.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
-                rename:
+                invalid:
                   value:
-                    errors: ["name: 'title' does not match the field 'label' in the path; renaming is not supported"]
+                    errors:
+                      - "x: unknown type 'fulltext', use one of [geo, join, ngram, numeric, stored, stored_sorted, string, text, time, uri]"
+                      - "x[0]: the query projects 3 variables, it must project exactly two (document, value)"
                     warnings: []
-                invalidQuery:
+                unknownSource:
                   value:
-                    errors: ["label[0]: the query must project exactly two variables (document, value), it projects 3"]
+                    errors: ["label[0]: unknown data source 'nope', define it with PUT /api/config/dataSources/nope or use one of [dbpedia]"]
                     warnings: []
-        '404':
-          $ref: '#/components/responses/FieldNotFound'
+                nameInBody:
+                  value:
+                    errors: ["label: the name is in the URL; leave name out of the body (to rename, create the new field and delete the old one)"]
+                    warnings: []
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/NotStored'
     delete:
       tags: [Fields]
       operationId: deleteField
@@ -512,267 +766,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IfMatch'
       responses:
-        '412':
-          $ref: '#/components/responses/PreconditionFailed'
-        '500':
-          $ref: '#/components/responses/NotStored'
         '204':
           description: The field was removed.
         '404':
           $ref: '#/components/responses/FieldNotFound'
-
-  /api/config:
-    get:
-      tags: [Settings]
-      operationId: getConfiguration
-      summary: Get the whole configuration.
-      description: |
-        Returns the whole configuration with an `ETag`: the `dataSource` (null until one is
-        set), the `search` settings and the `fields`. This is the content of `config.yml` in the
-        data directory, so the response can be saved as `config.yml` to set up another Lookup. Changes nothing. Each part is changed on its own with
-        `updateDataSource`, `updateSearchSettings` and the field operations.
-      responses:
-        '200':
-          description: The whole configuration.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Configuration'
-              examples:
-                configuration:
-                  value:
-                    dataSource:
-                      mode: sparql
-                      sparqlEndpoint: https://dbpedia.org/sparql
-                    search:
-                      exactMatchBoost: 10
-                      prefixMatchBoost: 7
-                      fuzzyMatchBoost: 1
-                      fuzzyEditDistance: 2
-                      fuzzyPrefixLength: 2
-                      maxResults: 100
-                      maxResultsCap: 0
-                      minScore: 0
-                      format: JSON
-                      boostFormula: null
-                    fields:
-                      - name: label
-                        type: text
-                        search:
-                          weight: 10
-                          queryByDefault: true
-                        queries:
-                          - "SELECT ?s ?name WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
-                fresh:
-                  summary: A fresh Lookup, before anything was configured
-                  value:
-                    dataSource: null
-                    search:
-                      exactMatchBoost: 10
-                      prefixMatchBoost: 7
-                      fuzzyMatchBoost: 1
-                      fuzzyEditDistance: 2
-                      fuzzyPrefixLength: 2
-                      maxResults: 100
-                      maxResultsCap: 0
-                      minScore: 0
-                      format: JSON
-                      boostFormula: null
-                    fields: []
-
-  /api/config/dataSource:
-    get:
-      tags: [Settings]
-      operationId: getDataSource
-      summary: Get the data source of index runs.
-      description: Returns the `dataSource` block with an `ETag`. Changes nothing.
-      responses:
-        '200':
-          description: The data source.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DataSource'
-              examples:
-                sparql:
-                  $ref: '#/components/examples/SparqlDataSource'
-        '404':
-          description: No data source is set yet.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              examples:
-                none:
-                  value:
-                    errors: ["no data source is configured, set one with PUT /api/config/dataSource"]
-                    warnings: []
-    put:
-      tags: [Settings]
-      operationId: updateDataSource
-      summary: Set the data source of index runs.
-      description: |
-        Replaces the `dataSource` block (JSON or YAML). Applies to index runs started after the
-        change; nothing is indexed now and the `search` block is unchanged. The index location
-        is a startup option: an `indexPath` in the body is ignored with a warning.
-      parameters:
-        - $ref: '#/components/parameters/IfMatch'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DataSource'
-            examples:
-              sparql:
-                $ref: '#/components/examples/SparqlDataSource'
-              memory:
-                summary: RDF files loaded into memory for each run
-                value:
-                  mode: memory
-                  dataPath: /data
-          application/yaml:
-            schema:
-              $ref: '#/components/schemas/DataSource'
-            examples:
-              sparql:
-                value: |
-                  mode: sparql
-                  sparqlEndpoint: https://dbpedia.org/sparql
-      responses:
         '412':
           $ref: '#/components/responses/PreconditionFailed'
         '500':
           $ref: '#/components/responses/NotStored'
-        '200':
-          description: The data source was set.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DataSourceResponse'
-              examples:
-                set:
-                  value:
-                    dataSource:
-                      mode: sparql
-                      sparqlEndpoint: https://dbpedia.org/sparql
-                    warnings: []
-                indexPathIgnored:
-                  value:
-                    dataSource:
-                      mode: sparql
-                      sparqlEndpoint: https://dbpedia.org/sparql
-                    warnings: ["dataSource.indexPath: ignored, the index lives in the data directory (--data)"]
-        '400':
-          description: The block is invalid. The previous data source stays active.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              examples:
-                missingEndpoint:
-                  value:
-                    errors: ["dataSource.sparqlEndpoint: required for mode 'sparql'"]
-                    warnings: []
-
-  /api/config/search:
-    get:
-      tags: [Settings]
-      operationId: getSearchSettings
-      summary: Get the global search settings.
-      description: Returns the `search` block with an `ETag`. Changes nothing.
-      responses:
-        '200':
-          description: The search settings.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SearchSettings'
-              examples:
-                defaults:
-                  $ref: '#/components/examples/DefaultSearchSettings'
-    put:
-      tags: [Settings]
-      operationId: updateSearchSettings
-      summary: Replace the global search settings.
-      description: |
-        Replaces the `search` block (JSON or YAML); omitted values are reset to their defaults.
-        Applies from the next search request. The index and the `dataSource` block are
-        unchanged.
-      parameters:
-        - $ref: '#/components/parameters/IfMatch'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SearchSettings'
-            examples:
-              fewerResults:
-                value:
-                  maxResults: 20
-                  maxResultsCap: 100
-                  format: JSON
-          application/yaml:
-            schema:
-              $ref: '#/components/schemas/SearchSettings'
-            examples:
-              fewerResults:
-                value: |
-                  maxResults: 20
-                  maxResultsCap: 100
-      responses:
-        '412':
-          $ref: '#/components/responses/PreconditionFailed'
-        '500':
-          $ref: '#/components/responses/NotStored'
-        '200':
-          description: The search settings were replaced.
-          headers:
-            ETag:
-              $ref: '#/components/headers/ETag'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SearchSettingsResponse'
-              examples:
-                set:
-                  value:
-                    search:
-                      exactMatchBoost: 10
-                      prefixMatchBoost: 7
-                      fuzzyMatchBoost: 1
-                      fuzzyEditDistance: 2
-                      fuzzyPrefixLength: 2
-                      maxResults: 100
-                      maxResultsCap: 0
-                      minScore: 0
-                      format: JSON
-                      boostFormula: null
-                    warnings: []
-        '400':
-          description: The block is invalid. The previous settings stay active.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              examples:
-                badFormat:
-                  value:
-                    errors: ["search.format: unknown format 'CSV', use XML, JSON, JSON_FULL or JSON_RAW"]
-                    warnings: []
 
   /api/index/run:
     post:
@@ -846,7 +847,7 @@ paths:
                     warnings: []
                 oldConfig:
                   value:
-                    errors: ["config: index requests no longer carry a configuration; define fields with POST /api/config/fields and the data source with PUT /api/config/dataSource"]
+                    errors: ["config: index requests no longer carry a configuration; define fields with PUT /api/config/fields/{name} and data sources with PUT /api/config/dataSources/{name}"]
                     warnings: []
         '409':
           $ref: '#/components/responses/NoDataSource'
@@ -961,19 +962,34 @@ components:
       in: header
       required: false
       description: |
-        Optional protection against lost updates: the `ETag` of the resource as you read it
-        (for `createField`, the `ETag` of `listFields`). If the resource has changed since, the
-        request fails with 412 and nothing is changed; read it again and apply your change to
-        the current version. `*` only requires that the resource exists. Without the header the
-        change is always applied.
+        Optional protection against lost updates: the `ETag` of the resource as you read it.
+        If the resource has changed since, the request fails with 412 and nothing is changed;
+        read it again and apply your change to the current version. `*` only requires that the
+        resource exists (replace only). Without the header the change is always applied.
       schema:
         type: string
       example: '"3f2a9c..."'
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: '`*` to only create: if the resource exists, the request fails with 412 and nothing is changed.'
+      schema:
+        type: string
+        enum: ['*']
+    DataSourceName:
+      name: name
+      in: path
+      required: true
+      description: The data source name, a key of `listDataSources`; letters, digits, `_`, `.` and `-`, starting with a letter or `_`.
+      schema:
+        type: string
+      example: dbpedia
     FieldName:
       name: name
       in: path
       required: true
-      description: The field name, as in `listFields`.
+      description: The field name, a key of `listFields`; letters, digits, `_`, `.` and `-`, starting with a letter or `_`.
       schema:
         type: string
       example: label
@@ -1145,7 +1161,29 @@ components:
           examples:
             notFound:
               value:
-                errors: ["field 'nope' does not exist"]
+                errors: ["field 'nope' does not exist, create it with PUT /api/config/fields/nope"]
+                warnings: []
+    DataSourceNotFound:
+      description: No data source with this name is defined.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            notFound:
+              value:
+                errors: ["data source 'nope' does not exist, create it with PUT /api/config/dataSources/nope"]
+                warnings: []
+    UnsupportedMediaType:
+      description: The body is not JSON. Nothing was changed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            yaml:
+              value:
+                errors: ["the request body must be JSON (Content-Type: application/json), got application/yaml"]
                 warnings: []
     RunReport:
       description: What the run did, per field and query. `status` is `partial` if any query failed.
@@ -1198,7 +1236,7 @@ components:
                   - "type[0]: skipped, the query has no #VALUES# and cannot be restricted to the run's documents; the field keeps its values in those documents"
                 durationMs: 40
     NoDataSource:
-      description: Fields have queries but no data source is set. Set one with `updateDataSource`.
+      description: No data source is defined. Add one with `createOrReplaceDataSource`.
       content:
         application/json:
           schema:
@@ -1206,7 +1244,7 @@ components:
           examples:
             noDataSource:
               value:
-                errors: ["no data source is configured, set one with PUT /api/config/dataSource"]
+                errors: ["no data source is configured, add one with PUT /api/config/dataSources/{name}"]
                 warnings: []
     IndexFailure:
       description: The index could not be written. Failing queries do not cause this; they are reported in the run report.
@@ -1224,7 +1262,6 @@ components:
     LabelField:
       summary: A text field filled from rdfs:label and searched by default
       value:
-        name: label
         type: text
         search:
           weight: 10
@@ -1236,7 +1273,8 @@ components:
           highlight: true
           aliases: [name]
         queries:
-          - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
+          - source: dbpedia
+            query: "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
     SparqlDataSource:
       summary: A SPARQL endpoint
       value:
@@ -1355,15 +1393,11 @@ components:
       type: object
       description: |
         A field of the index: how it is stored (`type`), searched (`search`) and filled
-        (`queries`). In responses all values are present; in requests omitted values take their
+        (`queries`). Its name is the key in `fields` and the last segment of its path, not a
+        property. In responses all values are present; in requests omitted values take their
         defaults.
       additionalProperties: false
       properties:
-        name:
-          type: string
-          description: Unique name; letters, digits, `_`, `.` and `-`, starting with a letter or `_`. Required for `createField`; may be omitted for `updateField`.
-          pattern: '^[A-Za-z_][A-Za-z0-9_.-]*$'
-          examples: [label]
         type:
           $ref: '#/components/schemas/FieldType'
         search:
@@ -1380,15 +1414,36 @@ components:
             `SELECT ?thing ?name WHERE { ?thing rdfs:label ?name . FILTER(lang(?name) = 'en') VALUES ?thing { <http://example.org/a> } }`.
             Without `values` the placeholder is removed. Queries without it cannot be
             restricted to single documents. The field `id` cannot have queries.
+
+            Each query runs against the data source named by `source`. Values from several
+            data sources may fill the same field; they are merged per document URI.
           items:
-            type: string
+            $ref: '#/components/schemas/FieldQuery'
           default: []
-          examples:
-            - ["SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"]
+
+    FieldQuery:
+      description: |
+        One query of a field and the data source it runs against. In responses always an
+        object. In requests a plain string is accepted as a query without `source`.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [query]
+          properties:
+            source:
+              type: string
+              description: Name of the data source (a key of `dataSources`). May be left out while there is only one data source; then the query runs against that one.
+              examples: [dbpedia]
+            query:
+              type: string
+              description: The SPARQL SELECT query, see `queries`.
+              examples: ["SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"]
+        - type: string
+          description: A query without source.
 
     FieldResponse:
       type: object
-      description: The stored field after a create or update, and warnings about it.
+      description: The stored field after it was created or replaced, and warnings about it.
       required: [field, warnings]
       properties:
         field:
@@ -1428,14 +1483,14 @@ components:
 
     DataSourceResponse:
       type: object
-      description: The stored data source after an update, and warnings.
+      description: The stored data source after it was created or replaced, and warnings.
       required: [dataSource, warnings]
       properties:
         dataSource:
           $ref: '#/components/schemas/DataSource'
         warnings:
           type: array
-          description: Caveats, e.g. an ignored `indexPath`.
+          description: Caveats about the data source.
           items:
             type: string
 
@@ -1516,20 +1571,20 @@ components:
     Configuration:
       type: object
       description: The whole configuration, as in `config.yml` in the data directory.
-      required: [dataSource, search, fields]
+      required: [dataSources, search, fields]
       additionalProperties: false
       properties:
-        dataSource:
-          description: The data source, or null if none is set yet.
-          oneOf:
-            - $ref: '#/components/schemas/DataSource'
-            - type: 'null'
+        dataSources:
+          type: object
+          description: The data sources by name, in the order they were defined.
+          additionalProperties:
+            $ref: '#/components/schemas/DataSource'
         search:
           $ref: '#/components/schemas/SearchSettings'
         fields:
-          type: array
-          description: The field definitions, in the order they were created.
-          items:
+          type: object
+          description: The fields by name, in the order they were defined.
+          additionalProperties:
             $ref: '#/components/schemas/Field'
 
     SearchForm:
@@ -1628,6 +1683,9 @@ components:
         query:
           type: integer
           description: Position of the query in the field's `queries`, from 0.
+        source:
+          type: string
+          description: The data source the query ran against.
         skipped:
           type: boolean
           description: Present and true if the query did not run because it cannot be restricted to the run's documents.

@@ -29,7 +29,7 @@ Indexer tuning SHALL be set at startup only, through `--max-buffered-docs` and `
 - **THEN** the XML result is transformed with that template
 
 ### Requirement: Configuration file
-Lookup SHALL keep its configuration in `config.yml` in the data directory, in YAML with the optional top-level keys `dataSource`, `search` and `fields`, each in the format of the API. Lookup SHALL read the file at startup; without it, Lookup SHALL start with no fields, default search settings and no data source. An invalid file SHALL stop the start with an error message. After a restart, fields, settings and their `ETag`s SHALL be the same as before.
+Lookup SHALL keep its configuration in `config.yml` in the data directory, in YAML with the optional top-level keys `dataSources`, `search` and `fields`, each in the structure of the API. Lookup SHALL read the file at startup; without it, Lookup SHALL start with no data sources, default search settings and no fields. After a restart, fields, settings and their `ETag`s SHALL be the same as before.
 
 #### Scenario: Restart keeps the configuration
 - **WHEN** a client sets fields and settings and Lookup is restarted with the same data directory
@@ -37,7 +37,7 @@ Lookup SHALL keep its configuration in `config.yml` in the data directory, in YA
 
 #### Scenario: File in the data directory
 - **WHEN** Lookup starts with a `config.yml` in its data directory
-- **THEN** the data source, search settings and fields from the file are active
+- **THEN** the data sources, search settings and fields from the file are active
 
 #### Scenario: File edited while stopped
 - **WHEN** Lookup is stopped, `config.yml` is edited, and Lookup is started again
@@ -51,6 +51,13 @@ Lookup SHALL keep its configuration in `config.yml` in the data directory, in YA
 - **WHEN** the file contains a field with an invalid query
 - **THEN** Lookup does not start and logs the validation error
 
+### Requirement: Invalid configuration file
+An invalid `config.yml` SHALL stop the start with all validation errors. A key defined twice in the file SHALL stop the start. A file with the key `dataSource` (the single data source of an earlier 1.2 development version) SHALL stop the start with a message saying that it is now `dataSources`.
+
+#### Scenario: Old single data source
+- **WHEN** `config.yml` has the top-level key `dataSource`
+- **THEN** Lookup does not start and the message names `dataSources`
+
 ### Requirement: Writing the configuration file
 Every change over the API SHALL be written to `config.yml` before the request returns, as one atomic replacement, so that the file always holds a complete configuration. Lookup SHALL NOT create the file before the first change. If the file cannot be written, the request SHALL fail with 500 and the previous configuration SHALL stay active.
 
@@ -63,7 +70,7 @@ Every change over the API SHALL be written to `config.yml` before the request re
 - **THEN** Lookup responds with 500 and the field is not defined
 
 ### Requirement: Concurrent changes
-Changes to the configuration SHALL be applied one at a time. A write request MAY carry `If-Match` with an `ETag`; if it does not match the `ETag` of the current resource (for `POST /api/config/fields`, of the field list), Lookup SHALL respond with 412 and change nothing. `If-Match: *` SHALL only require that the resource exists. Without `If-Match` the change SHALL be applied.
+Changes to the configuration SHALL be applied one at a time. A write request MAY carry `If-Match` with an `ETag`; if it does not match the `ETag` of the current resource, Lookup SHALL respond with 412 and change nothing. `If-Match: *` SHALL only require that the resource exists. Without `If-Match` the change SHALL be applied.
 
 #### Scenario: Lost update prevented
 - **WHEN** two clients read the same field and both send `PUT` with `If-Match` and the `ETag` they read
@@ -72,6 +79,13 @@ Changes to the configuration SHALL be applied one at a time. A write request MAY
 #### Scenario: Current ETag
 - **WHEN** a client sends `PUT` with `If-Match` and the current `ETag`
 - **THEN** the change is applied
+
+### Requirement: Create only
+A `PUT` MAY carry `If-None-Match: *`; if the resource exists, Lookup SHALL respond with 412 and change nothing. Preconditions SHALL be checked in the same step as the change, so no other change can come between.
+
+#### Scenario: Create only on an existing field
+- **WHEN** a client sends `PUT /api/config/fields/label` with `If-None-Match: *` and `label` exists
+- **THEN** Lookup responds with 412 and `label` is unchanged
 
 ### Requirement: Deprecated -c
 `-c <file>` SHALL still be accepted and SHALL log a deprecation warning. If the data directory has no `config.yml`, Lookup SHALL read the file, translate it if it is a 1.x config, apply it and write it to `config.yml`. If `config.yml` exists, Lookup SHALL ignore `-c` and log that it was ignored.
@@ -85,7 +99,7 @@ Changes to the configuration SHALL be applied one at a time. A write request MAY
 - **THEN** the configuration from `config.yml` stays active and the log says `-c` was ignored
 
 ### Requirement: Reading the old config format
-A configuration file (`config.yml` or a `-c` file) with top-level keys other than `dataSource`, `search` and `fields` SHALL be read as a 1.x config and translated: `lookupFields` into fields without queries, search values into `search`, and `indexPath`, `maxBufferedDocs`, `logInterval`, `formatTemplate` into startup options. Omitted values SHALL keep their 1.x defaults. Lookup SHALL log a deprecation warning.
+A configuration file (`config.yml` or a `-c` file) with top-level keys other than `dataSources`, `search` and `fields` SHALL be read as a 1.x config and translated: `lookupFields` into fields without queries, search values into `search`, and `indexPath`, `maxBufferedDocs`, `logInterval`, `formatTemplate` into startup options. Omitted values SHALL keep their 1.x defaults. Lookup SHALL log a deprecation warning.
 
 #### Scenario: Existing installation starts
 - **WHEN** Lookup is started with `-c /resources/config.yml` holding a 1.x config and a data directory without `config.yml`

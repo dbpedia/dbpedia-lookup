@@ -8,12 +8,13 @@
 # runs with "values" skip it (and keep the stored locations); rebuilds and runs with
 # "fields=location" fill it.
 
-dataSource:
-  mode: sparql
-  sparqlEndpoint: https://query.wikidata.org/sparql
+dataSources:
+  wikidata:
+    mode: sparql
+    sparqlEndpoint: https://query.wikidata.org/sparql
 
 fields:
-  - name: label
+  label:
     type: text
     search:
       queryByDefault: true
@@ -28,7 +29,7 @@ fields:
         }
         LIMIT 1000
 
-  - name: birthDate
+  birthDate:
     type: time
     queries:
       - >
@@ -39,7 +40,7 @@ fields:
         }
         LIMIT 1000
 
-  - name: location
+  location:
     type: geo
     queries:
       - >

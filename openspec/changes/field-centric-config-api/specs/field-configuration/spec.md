@@ -7,10 +7,10 @@ Defines the fields of a Lookup index in one place: how each field is stored, how
 ## ADDED Requirements
 
 ### Requirement: Field definition
-A field SHALL consist of a unique `name`, a `type`, a `search` block with its default search behaviour, and a list `queries`. The `type` SHALL be one of `text`, `string`, `uri`, `ngram`, `numeric`, `time`, `geo`, `stored`, `stored_sorted`, `join`. The `search` block SHALL accept `weight`, `queryByDefault`, `required`, `exact`, `tokenize`, `allowPartialMatch`, `highlight` and `aliases`.
+A field definition SHALL consist of a `type`, a `search` block with its default search behaviour, and a list `queries`. The `type` SHALL be one of `text`, `string`, `uri`, `ngram`, `numeric`, `time`, `geo`, `stored`, `stored_sorted`, `join`. The `search` block SHALL accept `weight`, `queryByDefault`, `required`, `exact`, `tokenize`, `allowPartialMatch`, `highlight` and `aliases`.
 
 #### Scenario: Complete field is accepted
-- **WHEN** a client sends a field with name `label`, type `text`, a `search` block and one query
+- **WHEN** a client sends `PUT /api/config/fields/label` with type `text`, a `search` block and one query
 - **THEN** Lookup accepts the field and returns it unchanged on the next read
 
 #### Scenario: Unknown type is rejected
@@ -21,8 +21,15 @@ A field SHALL consist of a unique `name`, a `type`, a `search` block with its de
 - **WHEN** a client sends a field without `tokenize` in its `search` block
 - **THEN** the field behaves as if `tokenize` were `true`, and every other omitted flag as `false`, `weight` as `1` and `aliases` as empty
 
+### Requirement: Field names
+A field SHALL have a unique name, which SHALL be its key in `fields` and the last segment of its path `/api/config/fields/{name}`, not a property of the definition. Names SHALL consist of letters, digits, `_`, `.` and `-`, starting with a letter or `_`.
+
+#### Scenario: Invalid name
+- **WHEN** a client sends `PUT /api/config/fields/1abc`
+- **THEN** Lookup responds with 400 and no field is created
+
 ### Requirement: Queries return key and value by position
-Each entry in `queries` SHALL be a SPARQL `SELECT` query that projects exactly two explicitly named variables. The first projected variable SHALL be the document URI, the second the field value. Variable names SHALL be free. `queries` SHALL always be a list; it MAY have a single entry or be empty.
+The `query` of each entry in `queries` SHALL be a SPARQL `SELECT` query that projects exactly two explicitly named variables. The first projected variable SHALL be the document URI, the second the field value. Variable names SHALL be free. `queries` SHALL always be a list; it MAY have a single entry or be empty.
 
 #### Scenario: Free variable names
 - **WHEN** a field has the query `SELECT ?thing ?name WHERE { ?thing skos:prefLabel ?name . #VALUES# }`
@@ -44,6 +51,28 @@ Each entry in `queries` SHALL be a SPARQL `SELECT` query that projects exactly t
 - **WHEN** a field has a `CONSTRUCT` or `ASK` query
 - **THEN** Lookup responds with 400
 
+### Requirement: Each query names its data source
+Each entry in `queries` SHALL be an object with the SPARQL `query` and the name of the data source it runs against, `source`. `source` MAY be left out while at most one data source is defined; the query SHALL then run against that one. A query whose `source` names no defined data source, or that has no `source` while several data sources are defined, SHALL be rejected with 400 and an error that names the field, the query position and the defined data sources.
+
+#### Scenario: Query names its data source
+- **WHEN** a field has a query `{source: dbpedia, query: ...}` and a data source `dbpedia` is defined
+- **THEN** Lookup accepts it, and index runs send that query to `dbpedia`
+
+#### Scenario: Unknown data source
+- **WHEN** a client sends `PUT /api/config/fields/label` with a query whose `source` is `nope` and no data source `nope` exists
+- **THEN** Lookup responds with 400, the error names `label[0]` and `nope`, and `label` is unchanged
+
+### Requirement: Short form of a query
+In requests and in `config.yml`, a plain string SHALL be accepted as a query without `source`. Responses SHALL always use the object form.
+
+#### Scenario: Query without source and one data source
+- **WHEN** exactly one data source is defined and a field has a query given as a plain string
+- **THEN** Lookup accepts it, returns it as an object with `query`, and index runs send the query to that data source
+
+#### Scenario: Query without source and several data sources
+- **WHEN** two data sources are defined and a client sends a field with a query without `source`
+- **THEN** Lookup responds with 400 and the error names the defined data sources
+
 ### Requirement: Restricting queries to documents
 A query MAY contain the placeholder `#VALUES#`. When an index run restricts documents, Lookup SHALL replace it with a `VALUES` clause on the query's first projected variable. A query without `#VALUES#` SHALL be accepted with a warning in the response, stating that it cannot be restricted to documents.
 
@@ -52,39 +81,28 @@ A query MAY contain the placeholder `#VALUES#`. When an index run restricts docu
 - **THEN** Lookup accepts the field and the response contains a warning naming the field and the query position
 
 ### Requirement: Reading fields
-`GET /api/config/fields` SHALL return all field definitions; `GET /api/config/fields/{name}` SHALL return one. Both SHALL carry an `ETag` header computed over a canonical form of what they return, so the same definitions always give the same `ETag`.
+`GET /api/config/fields` SHALL return all field definitions as a JSON object keyed by name, in the order they were defined; `GET /api/config/fields/{name}` SHALL return one. Both SHALL carry an `ETag` header computed over a canonical form of what they return, so the same definitions always give the same `ETag`.
 
 #### Scenario: Read all fields
 - **WHEN** a client sends `GET /api/config/fields`
-- **THEN** Lookup responds with 200, a JSON list of all fields and an `ETag`
+- **THEN** Lookup responds with 200, a JSON object from each field name to its definition, and an `ETag`
 
 #### Scenario: Unknown field
 - **WHEN** a client sends `GET /api/config/fields/nope` and no field `nope` exists
 - **THEN** Lookup responds with 404
 
 #### Scenario: Stable ETag
-- **WHEN** a client updates `label` with the definition it already has
+- **WHEN** a client replaces `label` with the definition it already has
 - **THEN** `GET /api/config/fields/label` and `GET /api/config/fields` return the same `ETag`s as before
 
-### Requirement: Creating a field
-`POST /api/config/fields` SHALL create one field from the request body, which SHALL contain its `name`. The body SHALL be YAML or JSON. Lookup SHALL respond with 201 and a `Location` header pointing to `/api/config/fields/{name}`. If a field with that name exists, Lookup SHALL respond with 409. An invalid field SHALL be rejected with 400.
+### Requirement: Creating or replacing a field
+`PUT /api/config/fields/{name}` SHALL create the field if it does not exist, responding with 201 and a `Location` header pointing to `/api/config/fields/{name}`, and otherwise replace its whole definition, responding with 200. A body that contains `name` SHALL be rejected with 400, because the name is in the path. An invalid field SHALL be rejected with 400, leaving the configuration unchanged.
 
 #### Scenario: Create a field
-- **WHEN** a client sends `POST /api/config/fields` with a valid field `comment` and no field `comment` exists
+- **WHEN** a client sends `PUT /api/config/fields/comment` with a valid field and no field `comment` exists
 - **THEN** Lookup responds with 201, `Location: /api/config/fields/comment`, and `comment` is defined
 
-#### Scenario: Field exists
-- **WHEN** a client sends `POST /api/config/fields` with a field `label` and `label` exists
-- **THEN** Lookup responds with 409 and `label` is unchanged
-
-#### Scenario: Missing name
-- **WHEN** a client sends `POST /api/config/fields` with a body without `name`
-- **THEN** Lookup responds with 400
-
-### Requirement: Updating a field
-`PUT /api/config/fields/{name}` SHALL replace the whole definition of an existing field with the request body. The body MAY omit `name`; if it contains a different `name`, Lookup SHALL respond with 400, because renaming is not supported. If the field does not exist, Lookup SHALL respond with 404. An invalid field SHALL be rejected with 400, leaving the field unchanged.
-
-#### Scenario: Update a field
+#### Scenario: Replace a field
 - **WHEN** a client sends `PUT /api/config/fields/label` with a new weight
 - **THEN** Lookup responds with 200 and `label` has the new weight
 
@@ -92,17 +110,20 @@ A query MAY contain the placeholder `#VALUES#`. When an index run restricts docu
 - **WHEN** `label` has `highlight: true` and a client sends `PUT /api/config/fields/label` without `highlight`
 - **THEN** `label` has `highlight` false afterwards
 
-#### Scenario: Update unknown field
-- **WHEN** a client sends `PUT /api/config/fields/nope` and no field `nope` exists
-- **THEN** Lookup responds with 404 and no field is created
-
-#### Scenario: Rename attempt
-- **WHEN** a client sends `PUT /api/config/fields/label` with `name: title` in the body
+#### Scenario: Name in the body
+- **WHEN** a client sends `PUT /api/config/fields/label` with `name` in the body
 - **THEN** Lookup responds with 400 and `label` is unchanged
 
-#### Scenario: Invalid update
+#### Scenario: Invalid replacement
 - **WHEN** a client sends `PUT /api/config/fields/label` with a query that projects three variables
 - **THEN** Lookup responds with 400 and the previous definition of `label` is still active
+
+### Requirement: No POST on the field collection
+`POST /api/config/fields` SHALL be answered with 405 and a message pointing to `PUT /api/config/fields/{name}`, because a field is always written at its own path.
+
+#### Scenario: POST on the collection
+- **WHEN** a client sends `POST /api/config/fields`
+- **THEN** Lookup responds with 405 and the message names `PUT /api/config/fields/{name}`
 
 ### Requirement: Deleting a field
 `DELETE /api/config/fields/{name}` SHALL remove one field. If it does not exist, Lookup SHALL respond with 404.
@@ -142,8 +163,8 @@ A search request SHALL query only defined fields, with their `search` defaults. 
 - **THEN** a search for `legacy=foo` does not query that field
 
 ### Requirement: Concurrent changes and searches
-Creating, updating and deleting a field SHALL each be atomic. A search request SHALL use one consistent set of definitions from start to end, and SHALL NOT fail because the definitions change while it runs.
+Creating, replacing and deleting a field SHALL each be atomic. A search request SHALL use one consistent set of definitions from start to end, and SHALL NOT fail because the definitions change while it runs.
 
 #### Scenario: Change during search
-- **WHEN** a client updates `label` while searches are running
+- **WHEN** a client replaces `label` while searches are running
 - **THEN** every running search completes with either the old or the new definitions, never a mix, and none fails

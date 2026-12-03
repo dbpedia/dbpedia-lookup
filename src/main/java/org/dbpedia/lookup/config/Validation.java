@@ -1,9 +1,9 @@
 package org.dbpedia.lookup.config;
 
 import java.net.URI;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -78,9 +78,54 @@ public final class Validation {
             result.addError(label + ": the field 'id' holds the document URI and is filled by Lookup, it cannot have queries");
         }
 
-        List<String> queries = field.getQueries();
+        List<FieldQuery> queries = field.getQueries();
         for (int i = 0; i < queries.size(); i++) {
-            validateQuery(label + "[" + i + "]", queries.get(i), result);
+            FieldQuery query = queries.get(i);
+            String position = label + "[" + i + "]";
+            if (query == null) {
+                result.addError(position + ": query is empty");
+                continue;
+            }
+            if (query.getSource() != null && !NAME.matcher(query.getSource()).matches()) {
+                result.addError(position + ": invalid source name '" + query.getSource() + "'");
+            }
+            validateQuery(position, query.getQuery(), result);
+        }
+        return result;
+    }
+
+    /** Checks a name used as a key in {@code dataSources} or {@code fields} and as a path segment. */
+    public static ValidationResult validateName(String kind, String name) {
+        ValidationResult result = new ValidationResult();
+        if (name == null || !NAME.matcher(name).matches()) {
+            result.addError(kind + " '" + name + "': a name must start with a letter or _ and contain only letters, digits, _, . and -");
+        }
+        return result;
+    }
+
+    /**
+     * Checks that every query can find its data source: a named {@code source} must exist, and a
+     * query without one needs at most one data source to run against.
+     */
+    public static ValidationResult validateReferences(LookupConfiguration configuration) {
+        ValidationResult result = new ValidationResult();
+        Map<String, DataSource> sources = configuration.getDataSourceMap();
+        for (FieldDefinition field : configuration.getFields()) {
+            List<FieldQuery> queries = field.getQueries();
+            for (int i = 0; i < queries.size(); i++) {
+                FieldQuery query = queries.get(i);
+                if (query == null) {
+                    continue;
+                }
+                String position = field.getName() + "[" + i + "]";
+                if (query.getSource() != null && !sources.containsKey(query.getSource())) {
+                    result.addError(position + ": unknown data source '" + query.getSource() + "', define it with PUT /api/config/dataSources/"
+                            + query.getSource() + " or use one of " + sources.keySet());
+                } else if (query.getSource() == null && sources.size() > 1) {
+                    result.addError(position + ": there are several data sources " + sources.keySet()
+                            + ", name the one this query runs against with source");
+                }
+            }
         }
         return result;
     }
@@ -124,30 +169,35 @@ public final class Validation {
         }
     }
 
-    public static ValidationResult validateDataSource(DataSource dataSource) {
-        ValidationResult result = new ValidationResult();
+    public static ValidationResult validateDataSource(String name, DataSource dataSource) {
+        ValidationResult result = validateName("data source", name);
+        String prefix = "dataSources." + name + ".";
+        if (dataSource == null) {
+            result.addError("dataSources." + name + ": the definition is empty");
+            return result;
+        }
         String mode = dataSource.getMode();
 
         if (mode == null || !MODES.contains(mode)) {
-            result.addError("dataSource.mode: unknown mode '" + mode + "', use one of " + sorted(MODES));
+            result.addError(prefix + "mode: unknown mode '" + mode + "', use one of " + sorted(MODES));
             return result;
         }
 
         switch (mode) {
             case DataSource.MODE_SPARQL:
                 if (!isHttpUrl(dataSource.getSparqlEndpoint())) {
-                    result.addError("dataSource.sparqlEndpoint: mode sparql needs an http or https URL");
+                    result.addError(prefix + "sparqlEndpoint: mode sparql needs an http or https URL");
                 }
                 break;
             case DataSource.MODE_TDB:
-                requirePath(dataSource.getTdbPath(), "dataSource.tdbPath", mode, result);
+                requirePath(dataSource.getTdbPath(), prefix + "tdbPath", mode, result);
                 break;
             case DataSource.MODE_TDB_BUILD:
-                requirePath(dataSource.getTdbPath(), "dataSource.tdbPath", mode, result);
-                requireFiles(dataSource, mode, result);
+                requirePath(dataSource.getTdbPath(), prefix + "tdbPath", mode, result);
+                requireFiles(dataSource, prefix, mode, result);
                 break;
             case DataSource.MODE_MEMORY:
-                requireFiles(dataSource, mode, result);
+                requireFiles(dataSource, prefix, mode, result);
                 break;
             default:
                 break;
@@ -161,14 +211,14 @@ public final class Validation {
         }
     }
 
-    private static void requireFiles(DataSource dataSource, String mode, ValidationResult result) {
+    private static void requireFiles(DataSource dataSource, String prefix, String mode, ValidationResult result) {
         boolean hasData = dataSource.getDataPath() != null && !dataSource.getDataPath().isBlank();
         boolean hasCollection = dataSource.getCollectionUri() != null && !dataSource.getCollectionUri().isBlank();
         if (!hasData && !hasCollection) {
-            result.addError("dataSource.dataPath: mode " + mode + " needs dataPath or collectionUri");
+            result.addError(prefix + "dataPath: mode " + mode + " needs dataPath or collectionUri");
         }
         if (hasCollection && !isHttpUrl(dataSource.getCollectionUri())) {
-            result.addError("dataSource.collectionUri: must be an http or https URL");
+            result.addError(prefix + "collectionUri: must be an http or https URL");
         }
     }
 
@@ -215,20 +265,21 @@ public final class Validation {
         return result;
     }
 
-    /** Validates a whole document: data source, search settings, every field and unique names. */
+    /**
+     * Validates a whole document: data sources, search settings, every field, and that every
+     * query finds its data source. Names are unique because they are keys.
+     */
     public static ValidationResult validateDocument(ConfigurationDocument document) {
         ValidationResult result = new ValidationResult();
-        if (document.getDataSource() != null) {
-            result.merge(validateDataSource(document.getDataSource()));
+        for (Map.Entry<String, DataSource> entry : document.getDataSources().entrySet()) {
+            result.merge(validateDataSource(entry.getKey(), entry.getValue()));
         }
         result.merge(validateSearch(document.getSearch()));
-
-        Set<String> names = new HashSet<>();
-        for (FieldDefinition field : document.getFields()) {
+        for (FieldDefinition field : document.getFields().values()) {
             result.merge(validateField(field));
-            if (field.getName() != null && !names.add(field.getName())) {
-                result.addError(field.getName() + ": the name is used by more than one field");
-            }
+        }
+        if (result.isValid()) {
+            result.merge(validateReferences(LookupConfiguration.fromDocument(document)));
         }
         return result;
     }

@@ -74,7 +74,7 @@ public class LookupIndexerServlet extends HttpServlet {
             Map<String, List<String>> params = parameters(req);
             if (params.containsKey(CONFIG)) {
                 throw new ConfigurationException(400, "config: index requests no longer carry a configuration; "
-                        + "define fields with POST /api/config/fields and the data source with PUT /api/config/dataSource");
+                        + "define fields with PUT /api/config/fields/{name} and data sources with PUT /api/config/dataSources/{name}");
             }
             List<String> values = params.getOrDefault(VALUES, List.of());
             List<String> fields = params.getOrDefault(FIELDS, List.of());

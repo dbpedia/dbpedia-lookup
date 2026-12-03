@@ -1,6 +1,8 @@
 package org.dbpedia.lookup.config;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -22,6 +24,26 @@ public class ConfigurationStore {
 
     private volatile Persistence persistence;
 
+    /** The outcome of a create-or-replace: whether the entry was created, and the warnings. */
+    public static final class Change {
+        private final boolean created;
+
+        private final ValidationResult result;
+
+        Change(boolean created, ValidationResult result) {
+            this.created = created;
+            this.result = result;
+        }
+
+        public boolean isCreated() {
+            return created;
+        }
+
+        public ValidationResult getResult() {
+            return result;
+        }
+    }
+
     public ConfigurationStore(LookupConfiguration initial) {
         this.current = new AtomicReference<>(initial);
     }
@@ -42,39 +64,20 @@ public class ConfigurationStore {
         return change.get();
     }
 
-    /** Creates a field. 409 if it exists, 400 if it is invalid. Returns the warnings. */
-    public synchronized ValidationResult createField(FieldDefinition field) {
+    /**
+     * Creates or replaces the field {@code name}. 400 if it is invalid or a query names a data
+     * source that does not exist. The result says whether the field was created.
+     */
+    public synchronized Change putField(String name, FieldDefinition field) {
         FieldDefinition copy = field.copy();
+        copy.setName(name);
         ValidationResult result = Validation.validateField(copy);
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        if (get().hasField(copy.getName())) {
-            throw new ConfigurationException(409, "field '" + copy.getName() + "' exists, use PUT /api/config/fields/"
-                    + copy.getName() + " to change it");
-        }
-        apply(get().withField(copy));
-        return result;
-    }
-
-    /** Replaces an existing field. 404 if it does not exist, 400 on a rename or if it is invalid. */
-    public synchronized ValidationResult updateField(String name, FieldDefinition field) {
-        if (!get().hasField(name)) {
-            throw new ConfigurationException(404, "field '" + name + "' does not exist, use POST /api/config/fields to create it");
-        }
-        FieldDefinition copy = field.copy();
-        if (copy.getName() == null) {
-            copy.setName(name);
-        } else if (!copy.getName().equals(name)) {
-            throw new ConfigurationException(400, name + ": the body names the field '" + copy.getName()
-                    + "', renaming is not supported (create the new field and delete the old one)");
-        }
-        ValidationResult result = Validation.validateField(copy);
-        if (!result.isValid()) {
-            throw new ConfigurationException(400, result);
-        }
-        apply(get().withField(copy));
-        return result;
+        boolean created = !get().hasField(name);
+        apply(get().withField(copy), 400);
+        return new Change(created, result);
     }
 
     /** Deletes a field. 404 if it does not exist. */
@@ -82,17 +85,43 @@ public class ConfigurationStore {
         if (!get().hasField(name)) {
             throw new ConfigurationException(404, "field '" + name + "' does not exist");
         }
-        apply(get().withoutField(name));
+        apply(get().withoutField(name), 400);
     }
 
-    public synchronized ValidationResult setDataSource(DataSource dataSource) {
+    /**
+     * Creates or replaces the data source {@code name}. 400 if it is invalid; 409 if adding it
+     * would leave queries without {@code source} with more than one data source to choose from.
+     */
+    public synchronized Change putDataSource(String name, DataSource dataSource) {
         DataSource copy = dataSource.copy();
-        ValidationResult result = Validation.validateDataSource(copy);
+        ValidationResult result = Validation.validateDataSource(name, copy);
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        apply(get().withDataSource(copy));
-        return result;
+        boolean created = get().getDataSource(name) == null;
+        apply(get().withDataSource(name, copy), 409);
+        return new Change(created, result);
+    }
+
+    /** Deletes a data source. 404 if it does not exist, 409 if queries still run against it. */
+    public synchronized void deleteDataSource(String name) {
+        if (get().getDataSource(name) == null) {
+            throw new ConfigurationException(404, "data source '" + name + "' does not exist");
+        }
+        List<String> users = new ArrayList<>();
+        for (FieldDefinition field : get().getFields()) {
+            List<FieldQuery> queries = field.getQueries();
+            for (int i = 0; i < queries.size(); i++) {
+                if (name.equals(get().resolveSource(queries.get(i)))) {
+                    users.add(field.getName() + "[" + i + "]");
+                }
+            }
+        }
+        if (!users.isEmpty()) {
+            throw new ConfigurationException(409, "data source '" + name + "' is used by " + String.join(", ", users)
+                    + "; change or delete those queries first (PUT or DELETE /api/config/fields/{name})");
+        }
+        apply(get().withoutDataSource(name), 409);
     }
 
     public synchronized ValidationResult setSearch(SearchSettings search) {
@@ -101,7 +130,7 @@ public class ConfigurationStore {
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        apply(get().withSearch(copy));
+        apply(get().withSearch(copy), 400);
         return result;
     }
 
@@ -111,11 +140,19 @@ public class ConfigurationStore {
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        apply(LookupConfiguration.fromDocument(document));
+        apply(LookupConfiguration.fromDocument(document), 400);
         return result;
     }
 
-    private void apply(LookupConfiguration next) {
+    /**
+     * Makes {@code next} current: checks that every query finds its data source (else
+     * {@code status}), persists it, then swaps it in.
+     */
+    private void apply(LookupConfiguration next, int status) {
+        ValidationResult references = Validation.validateReferences(next);
+        if (!references.isValid()) {
+            throw new ConfigurationException(status, references);
+        }
         Persistence target = persistence;
         if (target != null) {
             try {

@@ -8,9 +8,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.dbpedia.lookup.Constants;
@@ -33,7 +34,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 /**
  * A configuration file: {@code config.yml} in the data directory, or the deprecated {@code -c}
- * file. In the current format it has the top-level keys {@code dataSource}, {@code search} and
+ * file. In the current format it has the top-level keys {@code dataSources}, {@code search} and
  * {@code fields}. A file with any other top-level key (e.g. {@code lookupFields} or
  * {@code indexPath}) is a Lookup 1.x config and is translated.
  */
@@ -47,7 +48,7 @@ public final class ConfigFile {
             "# (/api/config). Edit it only while Lookup is stopped; comments are not kept.",
             "");
 
-    private static final Set<String> KEYS = Set.of("dataSource", "search", "fields");
+    private static final Set<String> KEYS = Set.of("dataSources", "search", "fields");
 
     private final ConfigurationDocument document;
 
@@ -74,7 +75,10 @@ public final class ConfigFile {
         if (tree == null || tree.isMissingNode() || tree.isNull()) {
             file = new ConfigFile(new ConfigurationDocument(), false);
         } else if (!tree.isObject()) {
-            throw new IOException(path + ": expected a YAML map with dataSource, search and fields");
+            throw new IOException(path + ": expected a YAML map with dataSources, search and fields");
+        } else if (tree.has("dataSource")) {
+            throw new IOException(path + ": dataSource is now dataSources, a map from a name of your choice to each "
+                    + "data source; see doc/server.md");
         } else if (isCurrentFormat(tree)) {
             file = new ConfigFile(Json.convert(tree, ConfigurationDocument.class), false);
         } else {
@@ -104,16 +108,16 @@ public final class ConfigFile {
         try {
             old = LookupConfig.Load(path);
         } catch (Exception e) {
-            throw new IOException(path + ": neither the current format (dataSource, search, fields) nor a valid 1.x config: "
+            throw new IOException(path + ": neither the current format (dataSources, search, fields) nor a valid 1.x config: "
                     + e.getMessage(), e);
         }
 
         ConfigurationDocument document = new ConfigurationDocument();
 
-        List<FieldDefinition> fields = new ArrayList<>();
+        Map<String, FieldDefinition> fields = new LinkedHashMap<>();
         if (old.getLookupFields() != null) {
             for (LookupField field : old.getLookupFields()) {
-                fields.add(translate(field));
+                fields.put(field.getName(), translate(field));
             }
         }
         document.setFields(fields);

@@ -5,13 +5,14 @@
 #   java -jar lookup.jar --data ./data
 #   curl -X POST http://localhost:8082/api/index/rebuild
 
-dataSource:
-  mode: tdb_build
-  collectionUri: https://databus.dbpedia.org/janfo/collections/lookup
-  tdbPath: ./tdb
+dataSources:
+  collection:
+    mode: tdb_build
+    collectionUri: https://databus.dbpedia.org/janfo/collections/lookup
+    tdbPath: ./tdb
 
 fields:
-  - name: label
+  label:
     type: text
     search:
       queryByDefault: true

@@ -9,12 +9,13 @@
 # dataPath is resolved against the working directory (in the Docker image, mount the data
 # and use an absolute path such as /resources/indexing/data).
 
-dataSource:
-  mode: memory
-  dataPath: ./examples/indexing/data
+dataSources:
+  ontology:
+    mode: memory
+    dataPath: ./examples/indexing/data
 
 fields:
-  - name: label
+  label:
     type: text
     search:
       weight: 10
@@ -28,7 +29,7 @@ fields:
           #VALUES#
         }
 
-  - name: definition
+  definition:
     type: text
     search:
       queryByDefault: true

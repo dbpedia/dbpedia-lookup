@@ -1,31 +1,30 @@
 package org.dbpedia.lookup.config;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 /**
  * The serialized form of a whole configuration: the configuration file ({@code config.yml})
- * and the response of {@code GET /api/config}. All keys are optional.
+ * and the response of {@code GET /api/config}. All keys are optional. Data sources and fields
+ * are maps from their names to their definitions, in the order they were written.
  */
-@JsonPropertyOrder({ "dataSource", "search", "fields" })
+@JsonPropertyOrder({ "dataSources", "search", "fields" })
 public class ConfigurationDocument {
 
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private DataSource dataSource;
+    private Map<String, DataSource> dataSources = new LinkedHashMap<>();
 
     private SearchSettings search = new SearchSettings();
 
-    private List<FieldDefinition> fields = new ArrayList<>();
+    private Map<String, FieldDefinition> fields = new LinkedHashMap<>();
 
-    public DataSource getDataSource() {
-        return dataSource;
+    public Map<String, DataSource> getDataSources() {
+        return dataSources;
     }
 
-    public void setDataSource(DataSource dataSource) {
-        this.dataSource = dataSource;
+    public void setDataSources(Map<String, DataSource> dataSources) {
+        this.dataSources = dataSources == null ? new LinkedHashMap<>() : new LinkedHashMap<>(dataSources);
     }
 
     public SearchSettings getSearch() {
@@ -36,11 +35,19 @@ public class ConfigurationDocument {
         this.search = search == null ? new SearchSettings() : search;
     }
 
-    public List<FieldDefinition> getFields() {
+    public Map<String, FieldDefinition> getFields() {
         return fields;
     }
 
-    public void setFields(List<FieldDefinition> fields) {
-        this.fields = fields == null ? new ArrayList<>() : new ArrayList<>(fields);
+    /** Sets the fields; each takes its name from its key. */
+    public void setFields(Map<String, FieldDefinition> fields) {
+        this.fields = new LinkedHashMap<>();
+        if (fields != null) {
+            for (Map.Entry<String, FieldDefinition> entry : fields.entrySet()) {
+                FieldDefinition field = entry.getValue() == null ? new FieldDefinition() : entry.getValue();
+                field.setName(entry.getKey());
+                this.fields.put(entry.getKey(), field);
+            }
+        }
     }
 }

@@ -205,15 +205,35 @@ public class TestLookup implements AutoCloseable {
         return file;
     }
 
-    /** Points the data source at a Turtle file, loaded into memory on each run. */
+    /** Name of the data source the tests define. */
+    public static final String SOURCE = "data";
+
+    /** Adds the data source "data": a Turtle file, loaded into memory on each run. */
     public void memoryDataSource(Path file) throws Exception {
-        HttpResponse<String> response = put("/api/config/dataSource",
+        HttpResponse<String> response = put("/api/config/dataSources/" + SOURCE,
                 "{\"mode\":\"memory\",\"dataPath\":" + Json.writeJson(file.toString()) + "}");
-        assertEquals(response.body(), 200, response.statusCode());
+        assertEquals(response.body(), 200 / 100, response.statusCode() / 100);
     }
 
+    /** Creates a field from a definition with "name" (the tests keep it there for readability). */
     public void createField(String json) throws Exception {
-        HttpResponse<String> response = post("/api/config/fields", json);
+        HttpResponse<String> response = putField(json);
         assertEquals(response.body(), 201, response.statusCode());
+    }
+
+    /** PUT /api/config/fields/{name} with the name taken out of the definition. */
+    public HttpResponse<String> putField(String json) throws Exception {
+        return put("/api/config/fields/" + nameOf(json), withoutName(json));
+    }
+
+    public static String nameOf(String json) throws IOException {
+        return Json.readJson(json).get("name").asText();
+    }
+
+    /** The definition without its "name", as the API expects it. */
+    public static String withoutName(String json) throws IOException {
+        com.fasterxml.jackson.databind.node.ObjectNode node = (com.fasterxml.jackson.databind.node.ObjectNode) Json.readJson(json);
+        node.remove("name");
+        return node.toString();
     }
 }

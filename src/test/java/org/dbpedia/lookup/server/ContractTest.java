@@ -41,7 +41,8 @@ public class ContractTest {
     public void everyOperationAnswersAsDocumented() throws Exception {
         // Before any configuration
         check("get", "/api/config", lookup.get("/api/config"));
-        check("get", "/api/config/dataSource", lookup.get("/api/config/dataSource"));
+        check("get", "/api/config/dataSources", lookup.get("/api/config/dataSources"));
+        check("get", "/api/config/dataSources/{name}", lookup.get("/api/config/dataSources/data"));
         check("get", "/api/config/search", lookup.get("/api/config/search"));
         check("get", "/api/search", lookup.get("/api/search?query=x"));
         check("get", "/api", lookup.get("/api"));
@@ -50,32 +51,36 @@ public class ContractTest {
         check("get", "/api", lookup.get("/api", "Accept", "image/png"));
 
         // Fields
-        check("post", "/api/config/fields", lookup.post("/api/config/fields", IndexingTest.ID_FIELD));
-        check("post", "/api/config/fields", lookup.post("/api/config/fields", IndexingTest.LABEL_FIELD));
-        check("post", "/api/config/fields", lookup.post("/api/config/fields", IndexingTest.POPULATION_FIELD));
-        check("post", "/api/config/fields", lookup.post("/api/config/fields", IndexingTest.TYPE_FIELD_UNRESTRICTED));
-        check("post", "/api/config/fields", lookup.post("/api/config/fields", IndexingTest.LABEL_FIELD));
-        check("post", "/api/config/fields", lookup.post("/api/config/fields", "{\"type\":\"fulltext\"}"));
+        check("put", "/api/config/fields/{name}", lookup.putField(IndexingTest.ID_FIELD));
+        check("put", "/api/config/fields/{name}", lookup.putField(IndexingTest.LABEL_FIELD));
+        check("put", "/api/config/fields/{name}", lookup.putField(IndexingTest.POPULATION_FIELD));
+        check("put", "/api/config/fields/{name}", lookup.putField(IndexingTest.TYPE_FIELD_UNRESTRICTED));
+        check("put", "/api/config/fields/{name}", lookup.putField(IndexingTest.LABEL_FIELD));
+        check("put", "/api/config/fields/{name}", lookup.put("/api/config/fields/x", "{\"type\":\"fulltext\"}"));
+        check("put", "/api/config/fields/{name}", lookup.put("/api/config/fields/label", "{\"name\":\"title\"}"));
+        check("put", "/api/config/fields/{name}", lookup.put("/api/config/fields/x", "type: text\n", "application/yaml"));
+        check("put", "/api/config/fields/{name}", lookup.putIfMatch("/api/config/fields/nope", "{}", "*"));
         check("get", "/api/config/fields", lookup.get("/api/config/fields"));
         check("get", "/api/config/fields/{name}", lookup.get("/api/config/fields/label"));
         check("get", "/api/config/fields/{name}", lookup.get("/api/config/fields/nope"));
-        check("put", "/api/config/fields/{name}", lookup.put("/api/config/fields/label", IndexingTest.LABEL_FIELD));
-        check("put", "/api/config/fields/{name}", lookup.put("/api/config/fields/label", "{\"name\":\"title\"}"));
-        check("put", "/api/config/fields/{name}", lookup.put("/api/config/fields/nope", "{}"));
 
         // Index runs without a data source
         check("post", "/api/index/run", lookup.form("/api/index/run", "values", IndexingTest.A));
         check("post", "/api/index/rebuild", lookup.form("/api/index/rebuild"));
 
-        // Settings
-        check("put", "/api/config/dataSource", lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\"}"));
+        // Data sources and settings
+        check("put", "/api/config/dataSources/{name}", lookup.put("/api/config/dataSources/data", "{\"mode\":\"sparql\"}"));
         Path data = TestLookup.turtle(IndexingTest.DATA);
-        check("put", "/api/config/dataSource", lookup.put("/api/config/dataSource",
-                "{\"mode\":\"memory\",\"dataPath\":\"" + data.toString().replace("\\", "\\\\") + "\",\"indexPath\":\"/x\"}"));
-        check("get", "/api/config/dataSource", lookup.get("/api/config/dataSource"));
+        check("put", "/api/config/dataSources/{name}", lookup.put("/api/config/dataSources/data",
+                "{\"mode\":\"memory\",\"dataPath\":\"" + data.toString().replace("\\", "\\\\") + "\"}"));
+        check("put", "/api/config/dataSources/{name}", lookup.put("/api/config/dataSources/data",
+                "{\"mode\":\"memory\",\"dataPath\":\"" + data.toString().replace("\\", "\\\\") + "\"}"));
+        check("put", "/api/config/dataSources/{name}", lookup.put("/api/config/dataSources/other",
+                "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"http://example.org/sparql\"}"));
+        check("get", "/api/config/dataSources", lookup.get("/api/config/dataSources"));
+        check("get", "/api/config/dataSources/{name}", lookup.get("/api/config/dataSources/data"));
         check("put", "/api/config/search", lookup.put("/api/config/search", "{\"format\":\"CSV\"}"));
         check("put", "/api/config/search", lookup.put("/api/config/search", "{\"maxResults\":20}"));
-        check("put", "/api/config/search", lookup.put("/api/config/search", "maxResults: 20\n", "application/yaml"));
         check("get", "/api/config", lookup.get("/api/config"));
 
         // Index operations
@@ -98,7 +103,7 @@ public class ContractTest {
 
         // Partial failure report
         try (StubSparqlEndpoint endpoint = new StubSparqlEndpoint(IndexingTest.DATA)) {
-            lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
+            lookup.put("/api/config/dataSources/data", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
             lookup.put("/api/config/fields/label", "{\"queries\":[\"SELECT ?s ?l WHERE { ?s <http://example.org/FAIL> ?l . #VALUES# }\"]}");
             check("post", "/api/index/rebuild", lookup.form("/api/index/rebuild"));
         }
@@ -106,6 +111,8 @@ public class ContractTest {
         // Removing
         check("delete", "/api/config/fields/{name}", lookup.delete("/api/config/fields/type"));
         check("delete", "/api/config/fields/{name}", lookup.delete("/api/config/fields/type"));
+        check("delete", "/api/config/dataSources/{name}", lookup.delete("/api/config/dataSources/data"));
+        check("delete", "/api/config/dataSources/{name}", lookup.delete("/api/config/dataSources/nope"));
         check("post", "/api/index/clear", lookup.form("/api/index/clear"));
         Files.deleteIfExists(data);
     }

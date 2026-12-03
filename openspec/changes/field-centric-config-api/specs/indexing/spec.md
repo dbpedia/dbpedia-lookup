@@ -7,7 +7,7 @@ Fills and maintains the Lucene index from the field definitions: reindexing and 
 ## ADDED Requirements
 
 ### Requirement: Index run over the field definitions
-`POST /api/index/run` SHALL run the queries of the defined fields against the configured data source and write each binding as a value of that field on the document with the bound URI. The request SHALL accept `values` (document URIs) and `fields` (field names), each as a comma-separated form field. It SHALL NOT accept an indexer config.
+`POST /api/index/run` SHALL run each query of the defined fields against its data source and write each binding as a value of that field on the document with the bound URI. The request SHALL accept `values` (document URIs) and `fields` (field names), each as a comma-separated form field. It SHALL NOT accept an indexer config.
 
 #### Scenario: Run all fields for one document
 - **WHEN** a client sends `POST /api/index/run` with `values=http://example.org/a`
@@ -75,8 +75,15 @@ When a run has `values`, a query without `#VALUES#` cannot be restricted to thos
 - **WHEN** a client changes the `type` of `label` and then sends `POST /api/index/rebuild`
 - **THEN** all `label` values are stored with the new type
 
+### Requirement: Several data sources in one run
+A run SHALL open each data source that one of its queries needs once, and close it at the end. Values from different data sources SHALL be merged per document URI. A data source that cannot be opened SHALL fail only the queries that run against it, with the error in the report.
+
+#### Scenario: Values from two data sources
+- **WHEN** `label` is filled from `dbpedia` and `code` from `local`, and a client rebuilds the index
+- **THEN** a document whose URI both return holds `label` and `code`, and the report names the data source of each query
+
 ### Requirement: Run report
-Every run and rebuild SHALL log and return, as JSON, per field and per query (by position): the number of bindings, the duration and any error. A failing query SHALL NOT stop the other queries. If any query failed, the response SHALL mark the run as partially failed; if none did, as successful.
+Every run and rebuild SHALL log and return, as JSON, per field and per query (by position): the data source it ran against, the number of bindings, the duration and any error. A failing query SHALL NOT stop the other queries. If any query failed, the response SHALL mark the run as partially failed; if none did, as successful.
 
 #### Scenario: Report for a successful run
 - **WHEN** a run finishes and all queries succeed

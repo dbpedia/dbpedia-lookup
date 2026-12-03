@@ -15,23 +15,24 @@
 # Queries are quoted: in YAML, a "#" after a space starts a comment, which would cut off
 # the #VALUES# placeholder. Block scalars (">" or "|") are safe as well.
 
-dataSource:
-  mode: sparql
-  sparqlEndpoint: https://dbpedia.org/sparql
+dataSources:
+  dbpedia:
+    mode: sparql
+    sparqlEndpoint: https://dbpedia.org/sparql
 
 search:
   maxResults: 20
 
 fields:
   # The document URI. It is always stored; defining it makes it searchable.
-  - name: id
+  id:
     type: uri
     search:
       weight: 10
       exact: true
       tokenize: false
 
-  - name: label
+  label:
     type: text
     search:
       weight: 10
@@ -47,7 +48,7 @@ fields:
         }
         LIMIT 10000
 
-  - name: comment
+  comment:
     type: text
     search:
       weight: 0.2
@@ -64,7 +65,7 @@ fields:
         LIMIT 10000
 
   # One field, two queries: types from the DBpedia ontology and from Wikidata links
-  - name: type
+  type:
     type: uri
     search:
       exact: true

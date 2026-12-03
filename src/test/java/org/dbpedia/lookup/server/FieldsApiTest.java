@@ -14,7 +14,7 @@ import org.junit.Test;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-/** Scenarios of the field-configuration spec over HTTP. */
+/** Scenarios of the field-configuration spec over HTTP: fields by name below /api/config/fields. */
 public class FieldsApiTest {
 
     static final String LABEL = "{\"name\":\"label\",\"type\":\"text\",\"search\":{\"weight\":10,\"queryByDefault\":true,"
@@ -39,7 +39,7 @@ public class FieldsApiTest {
     public void completeFieldIsReturnedUnchanged() throws Exception {
         JsonNode field = json(lookup.get("/api/config/fields/label"));
 
-        assertEquals("label", field.get("name").asText());
+        assertFalse("the name is the key, not part of the field", field.has("name"));
         assertEquals("text", field.get("type").asText());
         assertEquals(10, field.get("search").get("weight").asInt());
         assertTrue(field.get("search").get("highlight").asBoolean());
@@ -62,7 +62,7 @@ public class FieldsApiTest {
 
     @Test
     public void unknownTypeIsRejected() throws Exception {
-        HttpResponse<String> response = lookup.post("/api/config/fields", "{\"name\":\"x\",\"type\":\"fulltext\"}");
+        HttpResponse<String> response = lookup.put("/api/config/fields/x", "{\"type\":\"fulltext\"}");
 
         assertEquals(400, response.statusCode());
         assertTrue(response.body(), response.body().contains("x") && response.body().contains("fulltext"));
@@ -70,11 +70,11 @@ public class FieldsApiTest {
 
     @Test
     public void wildcardAndWrongVariableCountAreRejectedWithPosition() throws Exception {
-        HttpResponse<String> wildcard = lookup.post("/api/config/fields",
-                "{\"name\":\"x\",\"queries\":[\"SELECT * WHERE { ?s ?p ?o }\"]}");
+        HttpResponse<String> wildcard = lookup.put("/api/config/fields/x",
+                "{\"queries\":[\"SELECT * WHERE { ?s ?p ?o }\"]}");
         assertEquals(400, wildcard.statusCode());
 
-        HttpResponse<String> three = lookup.post("/api/config/fields", "{\"name\":\"x\",\"queries\":["
+        HttpResponse<String> three = lookup.put("/api/config/fields/x", "{\"queries\":["
                 + "\"SELECT ?s ?o WHERE { ?s ?p ?o . #VALUES# }\",\"SELECT ?s ?p ?o WHERE { ?s ?p ?o }\"]}");
         assertEquals(400, three.statusCode());
         assertTrue(three.body(), three.body().contains("x[1]"));
@@ -82,14 +82,14 @@ public class FieldsApiTest {
 
     @Test
     public void syntaxErrorAndNonSelectAreRejected() throws Exception {
-        assertEquals(400, lookup.post("/api/config/fields", "{\"name\":\"x\",\"queries\":[\"SELECT ?s ?o WHERE { ?s ?p \"]}").statusCode());
-        assertEquals(400, lookup.post("/api/config/fields", "{\"name\":\"x\",\"queries\":[\"ASK { ?s ?p ?o }\"]}").statusCode());
+        assertEquals(400, lookup.put("/api/config/fields/x", "{\"queries\":[\"SELECT ?s ?o WHERE { ?s ?p \"]}").statusCode());
+        assertEquals(400, lookup.put("/api/config/fields/x", "{\"queries\":[\"ASK { ?s ?p ?o }\"]}").statusCode());
     }
 
     @Test
     public void missingPlaceholderGivesWarning() throws Exception {
-        HttpResponse<String> response = lookup.post("/api/config/fields",
-                "{\"name\":\"type\",\"queries\":[\"SELECT ?s ?t WHERE { ?s a ?t }\"]}");
+        HttpResponse<String> response = lookup.put("/api/config/fields/type",
+                "{\"queries\":[\"SELECT ?s ?t WHERE { ?s a ?t }\"]}");
 
         assertEquals(201, response.statusCode());
         assertTrue(response.body(), json(response).get("warnings").toString().contains("type[0]"));
@@ -100,7 +100,8 @@ public class FieldsApiTest {
         HttpResponse<String> response = lookup.get("/api/config/fields");
 
         assertEquals(200, response.statusCode());
-        assertTrue(json(response).isArray());
+        assertTrue("a map from name to field", json(response).isObject());
+        assertTrue(json(response).has("label"));
         assertEquals(1, json(response).size());
         assertTrue(response.headers().firstValue("ETag").isPresent());
     }
@@ -124,7 +125,7 @@ public class FieldsApiTest {
 
     @Test
     public void createField() throws Exception {
-        HttpResponse<String> response = lookup.post("/api/config/fields", COMMENT);
+        HttpResponse<String> response = lookup.putField(COMMENT);
 
         assertEquals(201, response.statusCode());
         assertEquals("/api/config/fields/comment", response.headers().firstValue("Location").get());
@@ -132,51 +133,66 @@ public class FieldsApiTest {
     }
 
     @Test
-    public void createFieldFromYaml() throws Exception {
-        HttpResponse<String> response = lookup.send(lookup.builder("/api/config/fields", "Content-Type", "application/yaml")
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofString("name: note\ntype: string\n")).build());
+    public void yamlBodyIs415() throws Exception {
+        HttpResponse<String> response = lookup.put("/api/config/fields/note", "type: string\n", "application/yaml");
 
-        assertEquals(response.body(), 201, response.statusCode());
-        assertEquals("string", json(lookup.get("/api/config/fields/note")).get("type").asText());
+        assertEquals(response.body(), 415, response.statusCode());
+        assertEquals(404, lookup.get("/api/config/fields/note").statusCode());
     }
 
     @Test
-    public void existingFieldIs409AndUnchanged() throws Exception {
+    public void createOnlyWithIfNoneMatch() throws Exception {
         String before = lookup.get("/api/config/fields/label").body();
 
-        HttpResponse<String> response = lookup.post("/api/config/fields", "{\"name\":\"label\",\"type\":\"string\"}");
+        HttpResponse<String> response = lookup.send(lookup.builder("/api/config/fields/label",
+                "Content-Type", "application/json", "If-None-Match", "*")
+                .PUT(java.net.http.HttpRequest.BodyPublishers.ofString("{\"type\":\"string\"}")).build());
 
-        assertEquals(409, response.statusCode());
+        assertEquals(response.body(), 412, response.statusCode());
         assertEquals(before, lookup.get("/api/config/fields/label").body());
     }
 
     @Test
-    public void missingNameIs400() throws Exception {
-        assertEquals(400, lookup.post("/api/config/fields", "{\"type\":\"text\"}").statusCode());
+    public void nameInTheBodyIs400() throws Exception {
+        HttpResponse<String> response = lookup.put("/api/config/fields/x", "{\"name\":\"x\"}");
+
+        assertEquals(400, response.statusCode());
+        assertTrue(response.body(), response.body().contains("URL"));
+    }
+
+    @Test
+    public void invalidNameIs400() throws Exception {
+        assertEquals(400, lookup.put("/api/config/fields/1abc", "{}").statusCode());
     }
 
     @Test
     public void jsonEscapesAreAccepted() throws Exception {
-        HttpResponse<String> response = lookup.post("/api/config/fields",
-                "{\"name\":\"slash\",\"queries\":[\"SELECT ?s ?l WHERE { ?s <http:\\/\\/example.org\\/p> ?l . #VALUES# }\"]}");
+        HttpResponse<String> response = lookup.put("/api/config/fields/slash",
+                "{\"queries\":[\"SELECT ?s ?l WHERE { ?s <http:\\/\\/example.org\\/p> ?l . #VALUES# }\"]}");
 
         assertEquals(response.body(), 201, response.statusCode());
-        assertTrue(json(lookup.get("/api/config/fields/slash")).get("queries").get(0).asText().contains("<http://example.org/p>"));
+        assertTrue(json(lookup.get("/api/config/fields/slash")).get("queries").get(0).get("query").asText()
+                .contains("<http://example.org/p>"));
+    }
+
+    @Test
+    public void duplicateKeyIs400() throws Exception {
+        assertEquals(400, lookup.put("/api/config/fields/x", "{\"type\":\"text\",\"type\":\"string\"}").statusCode());
     }
 
     @Test
     public void unknownPropertyIs400() throws Exception {
-        assertEquals(400, lookup.post("/api/config/fields", "{\"name\":\"x\",\"wieght\":2}").statusCode());
+        assertEquals(400, lookup.put("/api/config/fields/x", "{\"wieght\":2}").statusCode());
     }
 
     @Test
     public void invalidJsonIs400() throws Exception {
-        assertEquals(400, lookup.post("/api/config/fields", "{nope").statusCode());
+        assertEquals(400, lookup.put("/api/config/fields/x", "{nope").statusCode());
     }
 
     @Test
     public void updateField() throws Exception {
-        HttpResponse<String> response = lookup.put("/api/config/fields/label", LABEL.replace("\"weight\":10", "\"weight\":3"));
+        HttpResponse<String> response = lookup.putField(LABEL.replace("\"weight\":10", "\"weight\":3"));
 
         assertEquals(200, response.statusCode());
         assertEquals(3, json(lookup.get("/api/config/fields/label")).get("search").get("weight").asInt());
@@ -184,14 +200,14 @@ public class FieldsApiTest {
 
     @Test
     public void omittedValuesAreReset() throws Exception {
-        lookup.put("/api/config/fields/label", LABEL.replace(",\"highlight\":true", ""));
+        lookup.putField(LABEL.replace(",\"highlight\":true", ""));
 
         assertFalse(json(lookup.get("/api/config/fields/label")).get("search").get("highlight").asBoolean());
     }
 
     @Test
-    public void updateUnknownFieldIs404AndCreatesNothing() throws Exception {
-        assertEquals(404, lookup.put("/api/config/fields/nope", "{\"type\":\"text\"}").statusCode());
+    public void replaceOnlyWithIfMatchStar() throws Exception {
+        assertEquals(412, lookup.putIfMatch("/api/config/fields/nope", "{\"type\":\"text\"}", "*").statusCode());
         assertEquals(404, lookup.get("/api/config/fields/nope").statusCode());
     }
 
@@ -229,9 +245,10 @@ public class FieldsApiTest {
 
     @Test
     public void unsupportedMethodsAre405() throws Exception {
-        assertEquals(405, lookup.put("/api/config/fields", "[]").statusCode());
+        assertEquals(405, lookup.put("/api/config/fields", "{}").statusCode());
         assertEquals(405, lookup.delete("/api/config/fields").statusCode());
-        assertEquals(405, lookup.post("/api/config/fields/label", LABEL).statusCode());
+        assertEquals(405, lookup.post("/api/config/fields", "{}").statusCode());
+        assertEquals(405, lookup.post("/api/config/fields/label", "{}").statusCode());
     }
 
     @Test
@@ -252,8 +269,8 @@ public class FieldsApiTest {
         String second = LABEL.replace("\"weight\":10", "\"weight\":5");
 
         // Both clients read the same version; the first write wins, the second gets 412
-        assertEquals(200, lookup.putIfMatch("/api/config/fields/label", first, etag).statusCode());
-        HttpResponse<String> stale = lookup.putIfMatch("/api/config/fields/label", second, etag);
+        assertEquals(200, lookup.putIfMatch("/api/config/fields/label", TestLookup.withoutName(first), etag).statusCode());
+        HttpResponse<String> stale = lookup.putIfMatch("/api/config/fields/label", TestLookup.withoutName(second), etag);
 
         assertEquals(stale.body(), 412, stale.statusCode());
         assertEquals(3, json(lookup.get("/api/config/fields/label")).get("search").get("weight").asInt());
@@ -264,9 +281,9 @@ public class FieldsApiTest {
         HttpResponse<String> read = lookup.get("/api/config/fields/label");
         String etag = read.headers().firstValue("ETag").orElseThrow();
 
-        HttpResponse<String> updated = lookup.putIfMatch("/api/config/fields/label", LABEL, etag);
+        String body = TestLookup.withoutName(LABEL);
+        HttpResponse<String> updated = lookup.putIfMatch("/api/config/fields/label", body, etag);
         assertEquals(200, updated.statusCode());
-        assertEquals(200, lookup.putIfMatch("/api/config/fields/label", LABEL, "*").statusCode());
-        assertEquals(412, lookup.putIfMatch("/api/config/dataSource", ConfigApiTest.SPARQL, "*").statusCode());
+        assertEquals(200, lookup.putIfMatch("/api/config/fields/label", body, "*").statusCode());
     }
 }

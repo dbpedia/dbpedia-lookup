@@ -89,7 +89,7 @@ public class LookupServer {
         if (file != null && file.isLegacy()) {
             logger.warn("DEPRECATED: " + configSource + " is a Lookup 1.x config. It is translated "
                     + "(fields without queries, search settings, startup options). Move to the current format "
-                    + "with dataSource, search and fields, see doc/server.md.");
+                    + "with dataSources, search and fields, see doc/server.md.");
         }
         if (file != null) {
             file.applyLegacyOptions(options);
@@ -139,7 +139,8 @@ public class LookupServer {
         api(ApiServlet.class, "/api", List.of(""));
         api(LookupSearcherServlet.class, "/api/search", LookupSearcherServlet.SUBPATHS);
         api(ConfigServlet.class, "/api/config", ConfigServlet.SUBPATHS);
-        api(FieldsServlet.class, "/api/config/fields", FieldsServlet.SUBPATHS);
+        api(DataSourcesServlet.class, "/api/config/dataSources", NamedEntriesServlet.SUBPATHS);
+        api(FieldsServlet.class, "/api/config/fields", NamedEntriesServlet.SUBPATHS);
         api(LookupIndexerServlet.class, "/api/index", LookupIndexerServlet.SUBPATHS);
 
         if (options.getHome() != null) {

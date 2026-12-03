@@ -72,6 +72,14 @@ All tests are JUnit 4 in `src/test/java` and run with `docker buildx build --tar
 - [x] 6.3 Set the pom version to `1.2.0` and verify the built jar logs `DBpedia Lookup 1.2.0`
 - [x] 6.4 Write the 1.2.0 release notes following `docs/release-notes-style-guide.md` in the Databus repo, with an upgrade note and the migration steps from design.md, and verify they cover every **BREAKING** item in proposal.md
 
+## 7. Named entries and several data sources
+
+- [x] 7.1 Change `fields` and `dataSources` to maps keyed by name in the model, `config.yml` and `GET /api/config`, with the name taken from the key and never serialized, duplicate keys rejected, and the old `dataSource` key refused with a hint; verify `ConfigurationModelTest`, `ValidationTest` and `StartupTest`
+- [x] 7.2 Add `FieldQuery` (`source`, `query`; a plain string is a query without source), reference validation (unknown source 400 on field writes; ambiguous or used sources 409 on data source writes and deletes), and verify `ConfigurationStoreTest` "queriesMustFindTheirDataSource" and the `ConfigApiTest` cases
+- [x] 7.3 Add `NamedEntriesServlet` with `PUT` create-or-replace (201/200), `If-None-Match: *` (412), name in the body (400), JSON-only bodies (415), `POST` 405, and `DataSourcesServlet`; verify `FieldsApiTest` and `ConfigApiTest`
+- [x] 7.4 Run each query against its own data source, open sources lazily once per run, record `source` in the run report, and verify `IndexingTest` "twoDataSourcesFillTheSameDocuments"
+- [x] 7.5 Update `openapi.yaml` (`listDataSources`, `getDataSource`, `createOrReplaceDataSource`, `deleteDataSource`, `createOrReplaceField`, `FieldQuery`, maps in `Configuration`, 415), the examples in `examples/`, `README.md`, `doc/server.md`, `doc/indexing.md` and the release notes, and verify `ContractTest`, `ApiDescriptionTest` and all tests pass
+
 ## Workflow follow-up
 
 - Commit and push to `dev` (builds `ghcr.io/dbpedia/lookup:dev`); Jan opens the PR `dev` → `main` and publishes release `1.2.0`.

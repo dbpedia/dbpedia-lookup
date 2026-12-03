@@ -91,14 +91,14 @@ public class SearchApiTest {
     public void changedWeightAppliesImmediately() throws Exception {
         double before = score(lookup.search("query", "Berlin 7"));
 
-        lookup.put("/api/config/fields/label", LABEL.replace("\"weight\":10", "\"weight\":1"));
+        lookup.putField(LABEL.replace("\"weight\":10", "\"weight\":1"));
 
         assertTrue(score(lookup.search("query", "Berlin 7")) < before);
     }
 
     @Test
     public void changedQueriesLeaveTheIndexAsItIs() throws Exception {
-        lookup.put("/api/config/fields/label", LABEL.replace("rdf-schema#label", "rdf-schema#comment"));
+        lookup.putField(LABEL.replace("rdf-schema#label", "rdf-schema#comment"));
 
         assertEquals(60, lookup.search("query", "berlin").get("docs").size());
     }
@@ -131,7 +131,7 @@ public class SearchApiTest {
 
     @Test
     public void aliasesWork() throws Exception {
-        lookup.put("/api/config/fields/label", LABEL.replace("\"weight\":10", "\"weight\":10,\"aliases\":[\"name\"]"));
+        lookup.putField(LABEL.replace("\"weight\":10", "\"weight\":10,\"aliases\":[\"name\"]"));
 
         assertEquals(List.of("http://example.org/berlin7"),
                 ids(lookup.search("name", "Berlin 7", "nameRequired", "true", "labelRequired", "true", "maxResults", "1")));
@@ -163,7 +163,7 @@ public class SearchApiTest {
             }
             for (int i = 0; i < 40; i++) {
                 String weight = "\"weight\":" + (i % 2 == 0 ? 3 : 10);
-                assertEquals(200, lookup.put("/api/config/fields/label", LABEL.replace("\"weight\":10", weight)).statusCode());
+                assertEquals(200, lookup.putField(LABEL.replace("\"weight\":10", weight)).statusCode());
             }
             done.set(true);
             for (Future<Integer> search : searches) {

@@ -36,7 +36,7 @@ Alternatives: a read/write lock around a mutable config (blocks searches during 
 
 ### 2. Field model and validation
 
-New classes `FieldDefinition` (`name`, `type`, `search`, `queries`) and `SearchDefaults`. `LookupField` stays as the per-request working copy used by `LookupSearcher` (built from a `FieldDefinition` and then overridden by request parameters, as `createQueryMap` does today), so the scoring code is untouched.
+New classes `FieldDefinition` (`type`, `search`, `queries`; the name is its key, set from the map and not serialized), `FieldQuery` (`source`, `query`) and `SearchDefaults`. `LookupField` stays as the per-request working copy used by `LookupSearcher` (built from a `FieldDefinition` and then overridden by request parameters, as `createQueryMap` does today), so the scoring code is untouched.
 
 Query validation uses Jena's `QueryFactory.create`. `#VALUES#` is a SPARQL comment, so the query parses with the placeholder in place. Checks: `isSelectType()`, not `isQueryResultStar()`, `getProjectVars().size() == 2`. The name of the first projected variable is stored with the parsed query and used to build the `VALUES` clause; the placeholder is replaced textually, as today.
 
@@ -86,14 +86,14 @@ Alternative: reject concurrent requests with 409. Waiting matches what clients d
 
 ### 9. HTTP surface
 
-- New `FieldsServlet` on `/api/config/fields/*` (plain CRUD: `POST` on the collection creates, `GET`, `PUT` and `DELETE` on `/{name}`; no bulk replace, so every write touches exactly one field and validation errors always refer to one definition) and `ConfigServlet` on `/api/config` (`GET` on the root returns the whole configuration, `dataSource`, `search` and `fields`, in the structure of a `-c` file; `PUT` on the root is 405; `GET` and `PUT` on `/dataSource` and `/search`). All configuration lives below `/api/config`, so fields and settings are addressed the same way. Bodies are read with Jackson's YAML mapper, which also reads JSON; responses are JSON.
+- `FieldsServlet` on `/api/config/fields/*` and `DataSourcesServlet` on `/api/config/dataSources/*` share one base, `NamedEntriesServlet`: `GET` on the collection returns the map, `GET`, `PUT` and `DELETE` on `/{name}`. `PUT` creates (201 with `Location`) or replaces (200); `If-None-Match: *` makes it create-only, `If-Match` replace-only. `POST` and writes on the collection are 405 with a hint. Every write touches exactly one entry, so validation errors always refer to one definition. `ConfigServlet` on `/api/config`: `GET` on the root returns the whole configuration (`dataSources`, `search`, `fields`) in the structure of `config.yml`; `PUT` on the root is 405; `GET` and `PUT` on `/search`. The paths mirror the file. Bodies are JSON only (415 otherwise) and parsed with duplicate-key detection; the file stays YAML. See section 15.
 - `LookupIndexerServlet` keeps `/api/index/run`, `/delete`, `/clear` and gains `/rebuild`. Responses are the JSON run report. HTTP status: 200 for successful and partially failed runs (`"status": "success" | "partial"`), 400 for validation errors, 409 when no data source is set.
 - CORS allows `GET,POST,PUT,DELETE,HEAD`.
 - `/api/search/refresh` stays.
 
 ### 10. Startup and the old format
 
-`Main` parses `-p`, `--data` (default `./data`), `--max-buffered-docs`, `--log-interval`, `--format-template` and the deprecated `-c`. Order at startup: read `config.yml` from the data directory; if there is none and `-c` is given, read that file and write it to `config.yml` (deprecation warning); if neither, start with no fields and default settings and write no file until the first change. Then open the index. A configuration file has the top-level keys `dataSource`, `search`, `fields`, in the same formats as the API. If it has other keys (`lookupFields`, `indexPath`, ...), it is a 1.x config and is translated.
+`Main` parses `-p`, `--data` (default `./data`), `--max-buffered-docs`, `--log-interval`, `--format-template` and the deprecated `-c`. Order at startup: read `config.yml` from the data directory; if there is none and `-c` is given, read that file and write it to `config.yml` (deprecation warning); if neither, start with no fields and default settings and write no file until the first change. Then open the index. A configuration file has the top-level keys `dataSources`, `search`, `fields`, in the same structure as the API. The key `dataSource` (one data source, as in an earlier development state of 1.2) is refused with a hint to `dataSources`; it was never released. If it has other keys (`lookupFields`, `indexPath`, ...), it is a 1.x config and is translated.
 
 The 1.x translation maps `lookupFields` to fields without queries (copying every value, including weight 0 when omitted), the search values to the `search` block, and `indexPath`, `maxBufferedDocs`, `logInterval`, `formatTemplate` to the startup options; explicit CLI options win. `indexMode` names map as `INDEX_SPARQL_ENDPOINT` → `sparql`, `INDEX_ON_DISK` → `tdb`, `BUILD_AND_INDEX_ON_DISK` → `tdb_build`, `INDEX_IN_MEMORY` → `memory`; a 1.x search config has no data source, so the settings start without one.
 
@@ -149,6 +149,18 @@ Where the implementation refines or departs from the decisions above:
 - **Route coverage.** Servlet mappings are prefixes (`/api/index/*`), so each servlet declares the sub-paths it serves; the coverage test compares those endpoints, and probes every documented and undocumented method (undocumented methods must answer 405).
 - **YAML in config files.** A `#` after a space starts a YAML comment, which cuts off an unquoted `#VALUES#`. Documentation and examples quote queries or use block scalars.
 
+### 15. Named entries and several data sources
+
+Fields and data sources are maps keyed by name, in `config.yml` and in the API. The name is the key and the path segment, never a body property, so it cannot disagree with the URL, and a rename is a delete plus a create. A list with `name` properties was the first version; maps make duplicate names impossible to write (the parser rejects a duplicate key) and make the paths mirror the file.
+
+Several data sources: each query names its data source with `source`, because the indexing strategy belongs to the query, not the field: a field such as `label` can be filled from DBpedia with one query and from a local file with another, and values are merged per document URI. The search side stays one strategy per field. A query may leave out `source` while there is at most one data source, which keeps single-source files short and lets 1.x-shaped queries (plain strings) keep working.
+
+References are checked on every change, in the store, against the resulting configuration: a field whose query names an unknown source, or has no source while several exist, is a 400 (the field is wrong); adding a second data source while sourceless queries exist, or deleting a source that is still named, is a 409 (the change conflicts with other definitions). An index run opens each needed source once, lazily, and closes all at the end; a source that cannot be opened fails only its own queries.
+
+Write verbs: `PUT` creates or replaces, because the client chooses the name; `POST` on the collection is gone. `If-None-Match: *` gives create-only and `If-Match` replace-only, checked atomically with the change. Bodies are JSON only: accepting YAML on the API meant two syntaxes to document and test for no client that needed it; YAML remains for the hand-edited file.
+
+Alternatives: one `dataSource` per field (rejected: the same field would need two definitions to combine sources); a source per field with all its queries (rejected: different sources usually need different queries anyway).
+
 ## Risks / Trade-offs
 
 - [A hand edit of `config.yml` while Lookup runs is overwritten by the next API change] → The file header and the docs say to edit it only while Lookup is stopped.
@@ -163,7 +175,7 @@ Where the implementation refines or departs from the decisions above:
 
 1. Release 1.2.0 (image `ghcr.io/dbpedia/lookup:1.2.0`, jar asset).
 2. Existing deployments with `-c` keep starting; the search behaviour from the file is active, and the log warns about the old format. Indexing with the old `config` field stops working and returns 400.
-3. To migrate: write the fields with their `queries` (each former indexer config query becomes an entry in the `queries` list of its field), then either write them into `config.yml` in the data directory, or create them with `POST /api/config/fields` and set the data source with `PUT /api/config/dataSource`; then `POST /api/index/rebuild`. The `-c` mount can be dropped once `config.yml` exists in a mounted data directory.
+3. To migrate: write the fields with their `queries` (each former indexer config query becomes an entry in the `queries` list of its field), then either write them into `config.yml` in the data directory, or add the data source with `PUT /api/config/dataSources/{name}` and the fields with `PUT /api/config/fields/{name}`; then `POST /api/index/rebuild`. The `-c` mount can be dropped once `config.yml` exists in a mounted data directory.
 4. Rollback: run 1.1.0 again with its config file. The Lucene index format is unchanged; point 1.1.0 at `data/index` (its `indexPath`).
 
 ## Open Questions

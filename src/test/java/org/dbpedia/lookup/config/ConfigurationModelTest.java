@@ -112,12 +112,12 @@ public class ConfigurationModelTest {
     }
 
     private static void assertValid(DataSource dataSource) {
-        ValidationResult result = Validation.validateDataSource(dataSource);
+        ValidationResult result = Validation.validateDataSource("main", dataSource);
         assertTrue(result.getErrors().toString(), result.isValid());
     }
 
     private static void assertInvalid(DataSource dataSource, String mentioned) {
-        ValidationResult result = Validation.validateDataSource(dataSource);
+        ValidationResult result = Validation.validateDataSource("main", dataSource);
         assertFalse("expected an error about " + mentioned, result.isValid());
         assertTrue(result.getErrors().toString(), result.getErrors().toString().contains(mentioned));
     }

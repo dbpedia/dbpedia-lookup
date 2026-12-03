@@ -245,14 +245,15 @@ public class ApiDescriptionTest {
 
     @Test
     public void createFieldExamples() {
-        JsonNode create = document.at("/paths/~1api~1config~1fields/post");
-        JsonNode example = create.at("/requestBody/content/application~1json/examples/label/$ref");
+        JsonNode put = document.at("/paths/~1api~1config~1fields~1{name}/put");
+        JsonNode example = put.at("/requestBody/content/application~1json/examples/label/$ref");
         JsonNode label = document.at(example.asText().substring(1)).get("value");
-        for (String key : List.of("name", "type", "search", "queries")) {
+        for (String key : List.of("type", "search", "queries")) {
             assertTrue(key, label.has(key));
         }
-        for (String status : List.of("201", "400", "409")) {
-            assertTrue(status, create.get("responses").get(status).at("/content/application~1json/examples").size() > 0);
+        assertTrue("the name is in the path", !label.has("name"));
+        for (String status : List.of("200", "201", "400")) {
+            assertTrue(status, put.get("responses").get(status).at("/content/application~1json/examples").size() > 0);
         }
     }
 

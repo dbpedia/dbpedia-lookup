@@ -1,8 +1,10 @@
 package org.dbpedia.lookup.config;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.util.List;
@@ -21,9 +23,8 @@ public class ConfigurationStoreTest {
 
     @Test
     public void omittedAndExplicitDefaultsGiveTheSameETag() throws Exception {
-        FieldDefinition omitted = Json.readYaml("name: label\n", FieldDefinition.class);
+        FieldDefinition omitted = Json.readYaml("{}", FieldDefinition.class);
         FieldDefinition explicit = Json.readYaml("""
-                name: label
                 type: text
                 search:
                   weight: 1.0
@@ -39,25 +40,25 @@ public class ConfigurationStoreTest {
     @Test
     public void fieldSetETagDoesNotDependOnCreationOrder() {
         ConfigurationStore first = new ConfigurationStore(LookupConfiguration.empty());
-        first.createField(field("label", 1));
-        first.createField(field("comment", 2));
+        first.putField("label", field("label", 1));
+        first.putField("comment", field("comment", 2));
 
         ConfigurationStore second = new ConfigurationStore(LookupConfiguration.empty());
-        second.createField(field("comment", 2));
-        second.createField(field("label", 1));
+        second.putField("comment", field("comment", 2));
+        second.putField("label", field("label", 1));
 
-        assertEquals(Json.etag(first.get().getFields()), Json.etag(second.get().getFields()));
+        assertEquals(Json.etag(first.get().getFieldMap()), Json.etag(second.get().getFieldMap()));
     }
 
     @Test
     public void snapshotStaysUnchangedAfterAnUpdate() {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
-        store.createField(field("label", 10));
+        store.putField("label", field("label", 10));
 
         LookupConfiguration before = store.get();
         String etagBefore = Json.etag(before.getFields());
 
-        store.updateField("label", field("label", 2));
+        store.putField("label", field("label", 2));
 
         assertEquals(10f, before.getField("label").getSearch().getWeight(), 0f);
         assertEquals(etagBefore, Json.etag(before.getFields()));
@@ -68,7 +69,7 @@ public class ConfigurationStoreTest {
     public void inputObjectsAreCopied() {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
         FieldDefinition input = field("label", 10);
-        store.createField(input);
+        store.putField("label", input);
 
         input.getSearch().setWeight(99);
 
@@ -76,13 +77,11 @@ public class ConfigurationStoreTest {
     }
 
     @Test
-    public void createUpdateDeleteReportConflictsAndMissingFields() {
+    public void putCreatesOrReplacesAndDeleteReportsMissingFields() {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
-        store.createField(field("label", 1));
 
-        assertStatus(409, () -> store.createField(field("label", 1)));
-        assertStatus(404, () -> store.updateField("nope", field("nope", 1)));
-        assertStatus(400, () -> store.updateField("label", field("title", 1)));
+        assertTrue(store.putField("label", field("label", 1)).isCreated());
+        assertFalse(store.putField("label", field("label", 2)).isCreated());
         assertStatus(404, () -> store.deleteField("nope"));
 
         store.deleteField("label");
@@ -90,13 +89,41 @@ public class ConfigurationStoreTest {
     }
 
     @Test
+    public void queriesMustFindTheirDataSource() {
+        ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
+        DataSource sparql = new DataSource();
+        sparql.setMode(DataSource.MODE_SPARQL);
+        sparql.setSparqlEndpoint("http://example.org/sparql");
+        store.putDataSource("dbpedia", sparql);
+
+        FieldDefinition unknown = field("label", 1);
+        unknown.setQueries(List.of(new FieldQuery("nope", "SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }")));
+        assertStatus(400, () -> store.putField("label", unknown));
+
+        FieldDefinition plain = field("label", 1);
+        plain.setQueries(List.of(FieldQuery.of("SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }")));
+        store.putField("label", plain);
+        assertEquals("dbpedia", store.get().resolveSource(plain.getQueries().get(0)));
+
+        // A second source would make the query without source ambiguous
+        assertStatus(409, () -> store.putDataSource("other", sparql));
+        // The query runs against dbpedia, so it cannot be removed
+        FieldDefinition named = field("label", 1);
+        named.setQueries(List.of(new FieldQuery("dbpedia", "SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }")));
+        store.putField("label", named);
+        store.putDataSource("other", sparql);
+        assertStatus(409, () -> store.deleteDataSource("dbpedia"));
+        store.deleteDataSource("other");
+    }
+
+    @Test
     public void invalidUpdateKeepsThePreviousDefinition() {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
-        store.createField(field("label", 10));
+        store.putField("label", field("label", 10));
 
         FieldDefinition invalid = field("label", 2);
-        invalid.setQueries(List.of("SELECT ?a ?b ?c WHERE { ?a ?b ?c }"));
-        assertStatus(400, () -> store.updateField("label", invalid));
+        invalid.setQueries(List.of(FieldQuery.of("SELECT ?a ?b ?c WHERE { ?a ?b ?c }")));
+        assertStatus(400, () -> store.putField("label", invalid));
 
         assertEquals(10f, store.get().getField("label").getSearch().getWeight(), 0f);
     }
@@ -107,7 +134,7 @@ public class ConfigurationStoreTest {
         String[] last = new String[1];
         store.setPersistence(configuration -> last[0] = Json.etag(configuration.toDocument()));
 
-        store.createField(field("label", 1));
+        store.putField("label", field("label", 1));
         String afterCreate = last[0];
         store.setSearch(new SearchSettings());
         assertNotEquals(null, afterCreate);
@@ -121,7 +148,7 @@ public class ConfigurationStoreTest {
             throw new java.io.IOException("disk full");
         });
 
-        assertStatus(500, () -> store.createField(field("label", 1)));
+        assertStatus(500, () -> store.putField("label", field("label", 1)));
         assertEquals(0, store.get().getFields().size());
     }
 

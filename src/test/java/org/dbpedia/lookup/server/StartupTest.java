@@ -3,7 +3,6 @@ package org.dbpedia.lookup.server;
 import static org.dbpedia.lookup.server.TestLookup.json;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -20,19 +19,21 @@ import com.fasterxml.jackson.databind.JsonNode;
 /** Scenarios of the server-startup spec: plain start, persistence, -c files old and new. */
 public class StartupTest {
 
-    static final String NEW_FORMAT = "dataSource:\n"
-            + "  mode: sparql\n"
-            + "  sparqlEndpoint: http://example.org/sparql\n"
+    static final String NEW_FORMAT = "dataSources:\n"
+            + "  example:\n"
+            + "    mode: sparql\n"
+            + "    sparqlEndpoint: http://example.org/sparql\n"
             + "search:\n"
             + "  maxResults: 25\n"
             + "fields:\n"
-            + "  - name: label\n"
+            + "  label:\n"
             + "    type: text\n"
             + "    search:\n"
             + "      queryByDefault: true\n"
             + "    queries:\n"
+            + "      - source: example\n"
             // Quote queries: in YAML a # after a space starts a comment
-            + "      - \"SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }\"\n";
+            + "        query: \"SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }\"\n";
 
     private static Path file(String content) throws Exception {
         Path file = Files.createTempFile("lookup", ".yml");
@@ -47,7 +48,7 @@ public class StartupTest {
     @Test
     public void plainStart() throws Exception {
         try (TestLookup lookup = TestLookup.start()) {
-            assertEquals("[ ]", lookup.get("/api/config/fields").body().trim());
+            assertEquals("{ }", lookup.get("/api/config/fields").body().trim());
             assertEquals(200, lookup.get("/api/config").statusCode());
             assertEquals("{\"docs\":[]}", lookup.get("/api/search?query=x").body().trim());
             assertFalse("no file until the first change", Files.exists(lookup.configFile()));
@@ -61,12 +62,25 @@ public class StartupTest {
             lookup.put("/api/config/search", "{\"maxResults\":5}");
 
             ConfigFile file = ConfigFile.read(lookup.configFile().toString());
-            assertEquals("label", file.getDocument().getFields().get(0).getName());
+            assertTrue(file.getDocument().getFields().containsKey("label"));
             assertEquals(5, file.getDocument().getSearch().getMaxResults());
             assertTrue(Files.readString(lookup.configFile()).startsWith("# DBpedia Lookup configuration."));
 
             assertEquals(204, lookup.delete("/api/config/fields/label").statusCode());
             assertTrue(ConfigFile.read(lookup.configFile().toString()).getDocument().getFields().isEmpty());
+        }
+    }
+
+    @Test
+    public void longQueriesStayOnOneLineInTheConfigFile() throws Exception {
+        String query = "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . "
+                + "FILTER(lang(?label) = 'en') #VALUES# }";
+        try (TestLookup lookup = TestLookup.start()) {
+            lookup.memoryDataSource(TestLookup.turtle(IndexingTest.DATA));
+            assertEquals(201, lookup.put("/api/config/fields/label",
+                    "{\"queries\":[\"" + query + "\"]}").statusCode());
+
+            assertTrue(Files.readString(lookup.configFile()), Files.readString(lookup.configFile()).contains(query));
         }
     }
 
@@ -101,7 +115,7 @@ public class StartupTest {
             Files.createDirectories(lookup.configFile());
             Files.writeString(lookup.configFile().resolve("blocker"), "x");
 
-            HttpResponse<String> response = lookup.post("/api/config/fields", FieldsApiTest.LABEL);
+            HttpResponse<String> response = lookup.putField(FieldsApiTest.LABEL);
 
             assertEquals(response.body(), 500, response.statusCode());
             assertEquals(404, lookup.get("/api/config/fields/label").statusCode());
@@ -112,7 +126,7 @@ public class StartupTest {
     public void restartKeepsTheConfigurationAndETags() throws Exception {
         TestLookup lookup = TestLookup.start();
         lookup.createField(FieldsApiTest.LABEL);
-        lookup.put("/api/config/dataSource", ConfigApiTest.SPARQL);
+        lookup.put("/api/config/dataSources/example", ConfigApiTest.SPARQL);
         lookup.put("/api/config/search", "{\"maxResults\":5}");
         HttpResponse<String> fields = lookup.get("/api/config/fields");
         HttpResponse<String> settings = lookup.get("/api/config");
@@ -147,7 +161,7 @@ public class StartupTest {
 
         try (TestLookup restarted = lookup.restart()) {
             assertEquals(200, restarted.get("/api/config/fields/label").statusCode());
-            assertEquals("memory", json(restarted.get("/api/config/dataSource")).get("mode").asText());
+            assertEquals("memory", json(restarted.get("/api/config/dataSources/" + TestLookup.SOURCE)).get("mode").asText());
         }
     }
 
@@ -177,7 +191,7 @@ public class StartupTest {
         TestLookup lookup = TestLookup.start(new StartupOptions().setConfigFile(file(NEW_FORMAT).toString()));
         assertEquals(200, lookup.get("/api/config/fields/label").statusCode());
         assertEquals(25, json(lookup.get("/api/config/search")).get("maxResults").asInt());
-        assertEquals("http://example.org/sparql", json(lookup.get("/api/config/dataSource")).get("sparqlEndpoint").asText());
+        assertEquals("http://example.org/sparql", json(lookup.get("/api/config/dataSources/example")).get("sparqlEndpoint").asText());
         assertTrue(Files.exists(lookup.configFile()));
 
         // Copied to config.yml: still there after a restart without -c
@@ -222,7 +236,7 @@ public class StartupTest {
             JsonNode search = json(lookup.get("/api/config/search"));
             assertEquals(10000, search.get("maxResults").asInt());
             assertEquals(0.1, search.get("minScore").asDouble(), 1e-6);
-            assertEquals(404, lookup.get("/api/config/dataSource").statusCode());
+            assertEquals("{ }", lookup.get("/api/config/dataSources").body().trim());
             assertEquals(200, lookup.get("/api/search?query=x").statusCode());
         }
     }
@@ -288,7 +302,7 @@ public class StartupTest {
     @Test
     public void noConfigFileMeansNoDataSource() throws Exception {
         try (TestLookup lookup = TestLookup.start()) {
-            assertNull(lookup.server.getStore().get().getDataSource());
+            assertTrue(lookup.server.getStore().get().getDataSourceMap().isEmpty());
         }
     }
 }

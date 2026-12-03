@@ -253,8 +253,7 @@ public class IndexingTest {
         rebuild();
         assertEquals("a text label matches a single word", List.of(A), ids(lookup.search("label", "Aleph")));
 
-        HttpResponse<String> update = lookup.put("/api/config/fields/label",
-                LABEL_FIELD.replace("\"type\":\"text\"", "\"type\":\"string\""));
+        HttpResponse<String> update = lookup.putField(LABEL_FIELD.replace("\"type\":\"text\"", "\"type\":\"string\""));
         assertEquals(update.body(), 200, update.statusCode());
         data(PREFIXES + "ex:a rdfs:label \"Alpha Centauri\" .\n");
 
@@ -337,7 +336,7 @@ public class IndexingTest {
     @Test
     public void fieldChangeDuringRunUsesTheOldQueries() throws Exception {
         try (StubSparqlEndpoint endpoint = new StubSparqlEndpoint(DATA)) {
-            lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
+            lookup.put("/api/config/dataSources/" + TestLookup.SOURCE, "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
             CompletableFuture<HttpResponse<String>> running = CompletableFuture.supplyAsync(() -> {
                 try {
                     return lookup.form("/api/index/run", "values", A);
@@ -350,7 +349,7 @@ public class IndexingTest {
             while (endpoint.queries.isEmpty() && System.currentTimeMillis() < deadline) {
                 Thread.sleep(5);
             }
-            lookup.put("/api/config/fields/label", LABEL_FIELD.replace("rdf-schema#label", "rdf-schema#comment"));
+            lookup.putField(LABEL_FIELD.replace("rdf-schema#label", "rdf-schema#comment"));
             assertEquals(200, running.get().statusCode());
             assertTrue(endpoint.queries.stream().anyMatch(q -> q.contains("rdf-schema#label")));
 
@@ -364,7 +363,7 @@ public class IndexingTest {
     @Test
     public void reportForOneFailingQuery() throws Exception {
         try (StubSparqlEndpoint endpoint = new StubSparqlEndpoint(DATA)) {
-            lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
+            lookup.put("/api/config/dataSources/" + TestLookup.SOURCE, "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
             lookup.put("/api/config/fields/label", "{\"type\":\"text\",\"search\":{\"queryByDefault\":true},\"queries\":["
                     + "\"SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }\","
                     + "\"SELECT ?s ?l WHERE { ?s <http://example.org/FAIL> ?l . #VALUES# }\"]}");
@@ -392,5 +391,42 @@ public class IndexingTest {
         assertEquals(4, label.get("bindings").asInt());
         assertTrue(label.has("durationMs"));
         assertNotNull(Json.writeJson(report));
+    }
+
+    @Test
+    public void twoDataSourcesFillTheSameDocuments() throws Exception {
+        try (TestLookup two = TestLookup.start()) {
+            Path labels = TestLookup.turtle(PREFIXES + "ex:a rdfs:label \"Alpha\" .\nex:b rdfs:label \"Beta\" .\n");
+            Path codes = TestLookup.turtle(PREFIXES + "ex:a ex:code \"A-1\" .\nex:c ex:code \"C-3\" .\n");
+            two.put("/api/config/dataSources/labels", "{\"mode\":\"memory\",\"dataPath\":" + Json.writeJson(labels.toString()) + "}");
+            two.put("/api/config/dataSources/codes", "{\"mode\":\"memory\",\"dataPath\":" + Json.writeJson(codes.toString()) + "}");
+            two.createField(ID_FIELD);
+            // label as full text from one source, code as one exact term from the other
+            two.createField("{\"name\":\"label\",\"type\":\"text\",\"search\":{\"queryByDefault\":true},\"queries\":["
+                    + "{\"source\":\"labels\",\"query\":\"SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }\"}]}");
+            two.createField("{\"name\":\"code\",\"type\":\"string\",\"search\":{\"queryByDefault\":true},\"queries\":["
+                    + "{\"source\":\"codes\",\"query\":\"SELECT ?s ?c WHERE { ?s <http://example.org/code> ?c . #VALUES# }\"}]}");
+
+            HttpResponse<String> response = two.form("/api/index/rebuild");
+            assertEquals(response.body(), 200, response.statusCode());
+            JsonNode report = json(response);
+
+            assertEquals("labels", sourceOf(report, "label"));
+            assertEquals("codes", sourceOf(report, "code"));
+            JsonNode a = two.document(A);
+            assertEquals("Alpha", first(a, "label"));
+            assertEquals("A-1", first(a, "code"));
+            assertEquals(List.of("http://example.org/b"), ids(two.search("query", "Beta")));
+            assertEquals(List.of("http://example.org/c"), ids(two.search("code", "C-3", "codeExact", "true", "codeTokenize", "false")));
+        }
+    }
+
+    private static String sourceOf(JsonNode report, String field) {
+        for (JsonNode fieldReport : report.get("fields")) {
+            if (field.equals(fieldReport.get("name").asText())) {
+                return fieldReport.get("queries").get(0).get("source").asText();
+            }
+        }
+        return null;
     }
 }

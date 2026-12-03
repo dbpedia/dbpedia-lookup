@@ -16,7 +16,7 @@ public class ValidationTest {
     private static FieldDefinition field(String name, String... queries) {
         FieldDefinition field = new FieldDefinition();
         field.setName(name);
-        field.setQueries(List.of(queries));
+        field.setQueries(java.util.Arrays.stream(queries).map(FieldQuery::of).toList());
         return field;
     }
 
@@ -119,12 +119,29 @@ public class ValidationTest {
     }
 
     @Test
-    public void duplicateNamesInAFieldListAreRejected() {
-        ConfigurationDocument document = new ConfigurationDocument();
-        document.setFields(List.of(field("label"), field("label")));
+    public void aFieldDefinedTwiceInAFileIsRejected() {
+        try {
+            Json.readYaml("fields:\n  label:\n    type: text\n  label:\n    type: string\n", ConfigurationDocument.class);
+            org.junit.Assert.fail("a duplicate key must be rejected");
+        } catch (java.io.IOException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("label"));
+        }
+    }
+
+    @Test
+    public void queryWithoutSourceNeedsASingleDataSource() throws Exception {
+        ConfigurationDocument document = Json.readYaml("dataSources:\n"
+                + "  a:\n    mode: sparql\n    sparqlEndpoint: http://example.org/a\n"
+                + "  b:\n    mode: sparql\n    sparqlEndpoint: http://example.org/b\n"
+                + "fields:\n  label:\n    queries:\n"
+                + "      - \"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"\n"
+                + "      - source: c\n        query: \"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"\n",
+                ConfigurationDocument.class);
+
         ValidationResult result = Validation.validateDocument(document);
-        assertFalse(result.isValid());
-        assertTrue(result.getErrors().toString().contains("label"));
+
+        assertTrue(result.getErrors().toString(), result.getErrors().toString().contains("label[0]"));
+        assertTrue(result.getErrors().toString(), result.getErrors().toString().contains("'c'"));
     }
 
     @Test

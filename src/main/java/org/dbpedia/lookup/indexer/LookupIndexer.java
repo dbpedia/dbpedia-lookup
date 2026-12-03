@@ -2,8 +2,10 @@ package org.dbpedia.lookup.indexer;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.apache.jena.query.QueryException;
@@ -14,6 +16,7 @@ import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.TermQuery;
 import org.dbpedia.lookup.config.ConfigurationException;
 import org.dbpedia.lookup.config.FieldDefinition;
+import org.dbpedia.lookup.config.FieldQuery;
 import org.dbpedia.lookup.config.LookupConfiguration;
 import org.dbpedia.lookup.config.Queries;
 import org.dbpedia.lookup.config.ValidationResult;
@@ -67,7 +70,7 @@ public class LookupIndexer {
             // Fields without queries are only emptied when named; fields with a query that
             // cannot be restricted keep their values in a run with values
             boolean refilled = !field.getQueries().isEmpty()
-                    && (!restricted || field.getQueries().stream().allMatch(Queries::hasPlaceholder));
+                    && (!restricted || field.getQueries().stream().allMatch(q -> Queries.hasPlaceholder(q.getQuery())));
             if (named || refilled) {
                 strip.add(field.getName());
             }
@@ -160,23 +163,18 @@ public class LookupIndexer {
             return;
         }
 
-        DataSourceConnection connection;
-        String openError = null;
-        try {
-            connection = DataSourceConnection.open(configuration.getDataSource());
-        } catch (RuntimeException e) {
-            logger.error("Failed to open the data source", e);
-            connection = null;
-            openError = "data source: " + message(e);
-        }
-
+        // Each data source is opened once per run, when its first query needs it
+        Map<String, DataSourceConnection> connections = new HashMap<>();
+        Map<String, String> openErrors = new HashMap<>();
         try {
             for (FieldDefinition field : fields) {
                 RunReport.FieldReport fieldReport = report.addField(field.getName());
-                List<String> queries = field.getQueries();
+                List<FieldQuery> queries = field.getQueries();
                 for (int i = 0; i < queries.size(); i++) {
-                    RunReport.QueryReport queryReport = fieldReport.addQuery(i);
-                    String query = queries.get(i);
+                    FieldQuery fieldQuery = queries.get(i);
+                    String source = configuration.resolveSource(fieldQuery);
+                    RunReport.QueryReport queryReport = fieldReport.addQuery(i, source);
+                    String query = fieldQuery.getQuery();
                     if (values != null && !Queries.hasPlaceholder(query)) {
                         queryReport.skip();
                         report.addWarning(field.getName() + "[" + i + "]: skipped, the query has no "
@@ -184,17 +182,41 @@ public class LookupIndexer {
                                 + "the field keeps its values in those documents");
                         continue;
                     }
+                    if (source == null) {
+                        queryReport.finish(0, 0, "no data source for this query");
+                        continue;
+                    }
+                    DataSourceConnection connection = connect(configuration, source, connections, openErrors);
                     if (connection == null) {
-                        queryReport.finish(0, 0, openError);
+                        queryReport.finish(0, 0, openErrors.get(source));
                         continue;
                     }
                     runQuery(connection, field, i, Queries.expand(query, values), session, queryReport);
                 }
             }
         } finally {
-            if (connection != null) {
+            for (DataSourceConnection connection : connections.values()) {
                 connection.close();
             }
+        }
+    }
+
+    private static DataSourceConnection connect(LookupConfiguration configuration, String source,
+            Map<String, DataSourceConnection> connections, Map<String, String> openErrors) {
+        if (connections.containsKey(source)) {
+            return connections.get(source);
+        }
+        if (openErrors.containsKey(source)) {
+            return null;
+        }
+        try {
+            DataSourceConnection connection = DataSourceConnection.open(configuration.getDataSource(source));
+            connections.put(source, connection);
+            return connection;
+        } catch (RuntimeException e) {
+            logger.error("Failed to open the data source " + source, e);
+            openErrors.put(source, "data source " + source + ": " + message(e));
+            return null;
         }
     }
 
@@ -261,7 +283,7 @@ public class LookupIndexer {
                     continue;
                 }
                 for (int i = 0; i < field.getQueries().size(); i++) {
-                    if (!Queries.hasPlaceholder(field.getQueries().get(i))) {
+                    if (!Queries.hasPlaceholder(field.getQueries().get(i).getQuery())) {
                         result.addError(name + "[" + i + "]: the query has no " + Queries.PLACEHOLDER
                                 + ", so it cannot be restricted to values; run the field without values");
                     }
@@ -275,9 +297,9 @@ public class LookupIndexer {
     }
 
     private static void requireDataSource(LookupConfiguration configuration) {
-        if (configuration.getDataSource() == null) {
+        if (!configuration.hasDataSources()) {
             throw new ConfigurationException(409,
-                    "no data source is configured, set one with PUT /api/config/dataSource");
+                    "no data source is configured, add one with PUT /api/config/dataSources/{name}");
         }
     }
 

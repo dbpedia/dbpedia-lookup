@@ -104,17 +104,19 @@ public class RunReport {
             return queries;
         }
 
-        QueryReport addQuery(int position) {
-            QueryReport query = new QueryReport(position);
+        QueryReport addQuery(int position, String source) {
+            QueryReport query = new QueryReport(position, source);
             queries.add(query);
             return query;
         }
     }
 
-    @JsonPropertyOrder({ "query", "skipped", "bindings", "durationMs", "error" })
+    @JsonPropertyOrder({ "query", "source", "skipped", "bindings", "durationMs", "error" })
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class QueryReport {
         private final int query;
+
+        private final String source;
 
         private Boolean skipped;
 
@@ -124,13 +126,19 @@ public class RunReport {
 
         private String error;
 
-        QueryReport(int query) {
+        QueryReport(int query, String source) {
             this.query = query;
+            this.source = source;
         }
 
         /** Position of the query in the field's {@code queries} list, from 0. */
         public int getQuery() {
             return query;
+        }
+
+        /** The data source the query ran against. */
+        public String getSource() {
+            return source;
         }
 
         /** True if the query did not run (it cannot be restricted to the run's documents). */

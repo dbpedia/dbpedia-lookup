@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
@@ -17,22 +18,27 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 /**
- * Reading and writing of configuration objects. Request bodies and files are read as JSON when
- * they start with an object or array, otherwise as YAML. Unknown properties are rejected, so a typo in a key is an error instead of a
- * silently ignored value.
+ * Reading and writing of configuration objects. API request bodies are JSON; configuration files
+ * are YAML (a file in JSON is read with the JSON parser). Unknown properties and duplicate keys
+ * are rejected, so a typo or a name defined twice is an error instead of a silently ignored or
+ * overwritten value.
  */
 public final class Json {
 
-    private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
+    private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory())
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     private static final ObjectMapper YAML_OUT = YAMLMapper.builder()
             .disable(YAMLGenerator.Feature.WRITE_DOC_START_MARKER)
             .enable(YAMLGenerator.Feature.MINIMIZE_QUOTES)
             .enable(YAMLGenerator.Feature.LITERAL_BLOCK_STYLE)
+            // Long queries stay on one line, so the file can be edited and searched by hand
+            .disable(YAMLGenerator.Feature.SPLIT_LINES)
             .enable(YAMLGenerator.Feature.ALWAYS_QUOTE_NUMBERS_AS_STRINGS)
             .build();
 
-    private static final ObjectMapper JSON_IN = new ObjectMapper();
+    private static final ObjectMapper JSON_IN = new ObjectMapper()
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     private static final ObjectMapper JSON = JsonMapper.builder()
             .enable(SerializationFeature.INDENT_OUTPUT)
@@ -76,6 +82,11 @@ public final class Json {
 
     public static JsonNode readTree(InputStream content) throws IOException {
         return readTree(new String(content.readAllBytes(), StandardCharsets.UTF_8));
+    }
+
+    /** Reads JSON only, e.g. an API request body. */
+    public static JsonNode readJson(String content) throws IOException {
+        return JSON_IN.readTree(content);
     }
 
     public static <T> T convert(JsonNode node, Class<T> type) throws IOException {

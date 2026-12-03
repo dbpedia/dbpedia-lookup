@@ -9,8 +9,7 @@ search, configure and fill it. The complete API reference is served by Lookup it
 
 This page explains the concepts and the configuration. For indexing see [indexing.md](./indexing.md).
 
-> **Security:** the configuration and index endpoints (`/api/config/fields`, `/api/config`,
-> `/api/index/*`) are not authenticated. Do not make them publicly reachable; expose only
+> **Security:** the configuration and index endpoints (`/api/config/*`, `/api/index/*`) are not authenticated. Do not make them publicly reachable; expose only
 > `/api/search` (for example through a reverse proxy).
 
 ## Starting
@@ -26,11 +25,11 @@ Everything Lookup keeps is in its data directory (`./data`, in the image `/data`
 
 ```
 data/
-  config.yml   the configuration: fields, data source, search settings
+  config.yml   the configuration: data sources, search settings, fields
   index/       the Lucene index
 ```
 
-Without a `config.yml` Lookup has no fields, default search settings and no data source, and
+Without a `config.yml` Lookup has no data sources, default search settings and no fields, and
 searches return `{"docs":[]}` until something is indexed. To start from an example, copy it:
 `cp examples/dbpedia.yml data/config.yml`.
 
@@ -53,13 +52,18 @@ HTTP.
 The configuration has three parts, all readable and changeable over HTTP and all in
 `config.yml`:
 
-* **fields** (`/api/config/fields`): what the index holds and how it is searched
-* **dataSource** (`/api/config/dataSource`): where index runs read their data from
+* **dataSources** (`/api/config/dataSources/{name}`): where index runs read their data from,
+  by a name of your choice
 * **search** (`/api/config/search`): global search settings
+* **fields** (`/api/config/fields/{name}`): what the index holds, how it is filled and how it
+  is searched
+
+The paths mirror the file: `/api/config/fields/label` is `fields.label` in `config.yml`.
+Request bodies are JSON (`Content-Type: application/json`, otherwise 415); the file is YAML.
 
 **A configuration change only changes the configuration.** Nothing is indexed, removed or
 marked. Search defaults and search settings apply from the next search request; a field's
-`type` and `queries` and the data source apply to index runs started after the change. To apply
+`type` and `queries` and the data sources apply to index runs started after the change. To apply
 new queries or types to existing documents, run the index (see [indexing.md](./indexing.md)).
 
 ### The configuration file
@@ -83,13 +87,14 @@ backing up or moving the data directory moves both.
 The file has the three parts, each optional:
 
 ```yaml
-dataSource:
-  mode: sparql
-  sparqlEndpoint: https://dbpedia.org/sparql
+dataSources:
+  dbpedia:
+    mode: sparql
+    sparqlEndpoint: https://dbpedia.org/sparql
 search:
   maxResults: 20
 fields:
-  - name: label
+  label:
     search:
       queryByDefault: true
     queries:
@@ -98,6 +103,9 @@ fields:
       - "SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }"
 ```
 
+With one data source a query needs no `source`. With several, each query names the one it runs
+against, see [Data sources](#data-sources).
+
 See [examples/](../examples) for complete files.
 
 ### Concurrent changes
@@ -105,15 +113,17 @@ See [examples/](../examples) for complete files.
 Changes run one at a time, so two requests at once never mix. To also prevent a lost update
 (two clients read the same version, the second write silently overwrites the first), send the
 `ETag` you read back in `If-Match`: if someone changed the resource in between, Lookup answers
-412 and changes nothing. Read again and apply your change to the current version. For
-`POST /api/config/fields`, use the `ETag` of `GET /api/config/fields`. Two Lookup processes
+412 and changes nothing. Read again and apply your change to the current version.
+`If-None-Match: *` on a `PUT` only creates: if the field or data source already exists, Lookup
+answers 412 and changes nothing. Two Lookup processes
 cannot share a data directory: the second one does not start, because the index is locked.
 
 ### Fields
 
+`PUT /api/config/fields/label`:
+
 ```json
 {
-  "name": "label",
   "type": "text",
   "search": {
     "weight": 10,
@@ -122,29 +132,34 @@ cannot share a data directory: the second one does not start, because the index 
     "aliases": ["name"]
   },
   "queries": [
-    "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+    {
+      "source": "dbpedia",
+      "query": "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+    }
   ]
 }
 ```
 
-* `name`: unique; letters, digits, `_`, `.`, `-`.
+* The name is in the path (and the key in `config.yml`), not in the body: letters, digits,
+  `_`, `.`, `-`, starting with a letter or `_`. A body with `name` is rejected with 400.
 * `type`: how values are stored and matched, see [Field types](#field-types). Default `text`.
 * `search`: default search behaviour, see [Search defaults](#search-defaults).
-* `queries`: SPARQL queries that fill the field, see [indexing.md](./indexing.md). May be empty,
-  for fields that are only searched (for example values written by an older Lookup).
+* `queries`: SPARQL queries that fill the field, each with the data source it runs against
+  (`source`), see [indexing.md](./indexing.md). While there is only one data source, `source`
+  may be left out, and a query may be given as a plain string. May be empty, for fields that
+  are only searched (for example values written by an older Lookup).
 
 The document URI is always stored in the field `id`. Define a field `id` (without queries) to
 make it searchable, for example with `type: uri` and `exact: true`.
 
 | Request | Effect |
 |---|---|
-| `GET /api/config/fields` | all fields, with `ETag` |
+| `GET /api/config/fields` | all fields by name, with `ETag` |
 | `GET /api/config/fields/{name}` | one field, with `ETag`; 404 if unknown |
-| `POST /api/config/fields` | create a field from the body (must contain `name`): 201 with `Location`; 409 if it exists; 400 if invalid |
-| `PUT /api/config/fields/{name}` | replace a field completely (omitted values are reset to defaults): 200; 404 if unknown; 400 if invalid or renamed |
+| `PUT /api/config/fields/{name}` | create the field (201 with `Location`) or replace it completely (200; omitted values are reset to defaults); 400 if invalid or a query names an unknown data source |
 | `DELETE /api/config/fields/{name}` | remove a field: 204; 404 if unknown |
 
-Bodies may be JSON or YAML. Invalid fields are rejected with all problems at once:
+Invalid fields are rejected with all problems at once:
 
 ```json
 {
@@ -157,8 +172,8 @@ Successful writes return the stored field and warnings, for example about querie
 `#VALUES#`:
 
 ```
-curl -X POST http://localhost:8082/api/config/fields -H 'Content-Type: application/json' \
-  -d '{"name":"comment","queries":["SELECT ?s ?c WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#comment> ?c . #VALUES# }"]}'
+curl -X PUT http://localhost:8082/api/config/fields/comment -H 'Content-Type: application/json' \
+  -d '{"queries":["SELECT ?s ?c WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#comment> ?c . #VALUES# }"]}'
 ```
 
 A deleted field is no longer searched; its values stay in the documents until they are
@@ -197,10 +212,15 @@ Each can be overridden per request, see [Searching](#searching).
 A type change applies to values written afterwards; rebuild the index to convert existing
 values.
 
-### Data source
+### Data sources
+
+A data source has a name of your choice. `PUT /api/config/dataSources/dbpedia`:
 
 ```json
-{ "mode": "sparql", "sparqlEndpoint": "https://dbpedia.org/sparql" }
+{
+  "mode": "sparql",
+  "sparqlEndpoint": "https://dbpedia.org/sparql"
+}
 ```
 
 | `mode` | Needs | Reads from |
@@ -214,8 +234,50 @@ values.
 `collectionUri` is a Databus collection whose files are downloaded. Relative paths are resolved
 against the working directory.
 
-`GET /api/config/dataSource` returns it (404 until one is set);
-`PUT /api/config/dataSource` replaces it. Index runs fail with 409 while no data source is set.
+| Request | Effect |
+|---|---|
+| `GET /api/config/dataSources` | all data sources by name, with `ETag` |
+| `GET /api/config/dataSources/{name}` | one data source, with `ETag`; 404 if unknown |
+| `PUT /api/config/dataSources/{name}` | create (201 with `Location`) or replace (200) it; 400 if invalid; 409 if it would leave queries without `source` ambiguous |
+| `DELETE /api/config/dataSources/{name}` | remove it: 204; 404 if unknown; 409 while a query runs against it |
+
+Several data sources can fill the same index, even the same field: each query of a field names
+its data source with `source`, and values from all of them are merged per document URI. For
+example labels from DBpedia and codes from a local file:
+
+```yaml
+dataSources:
+  dbpedia:
+    mode: sparql
+    sparqlEndpoint: https://dbpedia.org/sparql
+  local:
+    mode: memory
+    dataPath: ./codes.ttl
+fields:
+  label:
+    type: text
+    search:
+      queryByDefault: true
+      weight: 10
+    queries:
+      - source: dbpedia
+        query: "SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }"
+  code:
+    # string: one exact term, so it is searched with exact and without tokenizing
+    type: string
+    search:
+      queryByDefault: true
+      weight: 5
+      exact: true
+      tokenize: false
+    queries:
+      - source: local
+        query: "SELECT ?s ?c WHERE { ?s <http://example.org/code> ?c . #VALUES# }"
+```
+
+A query without `source` runs against the only data source; once there are several, Lookup
+refuses a second data source (409) until those queries name theirs. Index runs fail with 409
+while no data source is set.
 
 ### Search settings
 
@@ -234,7 +296,8 @@ against the working directory.
 
 `GET /api/config/search` returns them; `PUT /api/config/search` replaces the block (omitted
 values are reset to their defaults). `GET /api/config` returns the whole configuration
-(`dataSource`, `search` and `fields`), as in `config.yml`.
+(`dataSources`, `search` and `fields`), as in `config.yml`. It cannot be replaced as a whole:
+change one part at a time.
 
 ## Deprecated: `-c`
 
@@ -257,7 +320,11 @@ read as a Lookup 1.x server config and translated, with a deprecation warning:
   static files are served from the config file's directory.
 
 Existing installations therefore start and search as before. To fill the fields with the new
-indexer, add `queries` to them (`PUT /api/config/fields/{name}`) and set a data source.
+indexer, add a data source (`PUT /api/config/dataSources/{name}`) and `queries` to the fields
+(`PUT /api/config/fields/{name}`).
+
+A file written by an earlier 1.2 development version with a single `dataSource` key is refused
+at startup with a hint: rename it to `dataSources` and put the data source under a name.
 
 ## Searching
 

@@ -2,6 +2,7 @@ package org.dbpedia.lookup.server;
 
 import static org.dbpedia.lookup.server.TestLookup.json;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.net.http.HttpResponse;
@@ -31,6 +32,12 @@ public class ConfigApiTest {
         lookup.close();
     }
 
+    private static List<String> names(JsonNode map) {
+        List<String> names = new ArrayList<>();
+        map.fieldNames().forEachRemaining(names::add);
+        return names;
+    }
+
     @Test
     public void wholeConfiguration() throws Exception {
         HttpResponse<String> response = lookup.get("/api/config");
@@ -40,7 +47,7 @@ public class ConfigApiTest {
         assertTrue(response.headers().firstValue("ETag").isPresent());
         List<String> keys = new ArrayList<>();
         settings.fieldNames().forEachRemaining(keys::add);
-        assertEquals(List.of("dataSource", "search", "fields"), keys);
+        assertEquals(List.of("dataSources", "search", "fields"), keys);
     }
 
     @Test
@@ -59,28 +66,82 @@ public class ConfigApiTest {
 
     @Test
     public void sparqlDataSource() throws Exception {
-        HttpResponse<String> response = lookup.put("/api/config/dataSource", SPARQL);
+        HttpResponse<String> response = lookup.put("/api/config/dataSources/dbpedia", SPARQL);
 
-        assertEquals(200, response.statusCode());
-        HttpResponse<String> read = lookup.get("/api/config/dataSource");
+        assertEquals(201, response.statusCode());
+        assertEquals("/api/config/dataSources/dbpedia", response.headers().firstValue("Location").get());
+        HttpResponse<String> read = lookup.get("/api/config/dataSources/dbpedia");
         assertEquals(200, read.statusCode());
         assertTrue(read.headers().firstValue("ETag").isPresent());
         assertEquals("http://example.org/sparql", json(read).get("sparqlEndpoint").asText());
+        assertEquals(200, lookup.put("/api/config/dataSources/dbpedia", SPARQL).statusCode());
+    }
+
+    @Test
+    public void dataSourcesAreAMapByName() throws Exception {
+        lookup.put("/api/config/dataSources/dbpedia", SPARQL);
+        lookup.put("/api/config/dataSources/local", "{\"mode\":\"tdb\",\"tdbPath\":\"/data/tdb\"}");
+
+        JsonNode all = json(lookup.get("/api/config/dataSources"));
+
+        assertEquals(List.of("dbpedia", "local"), names(all));
+        assertEquals("tdb", all.get("local").get("mode").asText());
     }
 
     @Test
     public void noDataSourceIs404() throws Exception {
-        assertEquals(404, lookup.get("/api/config/dataSource").statusCode());
+        assertEquals(404, lookup.get("/api/config/dataSources/dbpedia").statusCode());
+        assertEquals("{ }", lookup.get("/api/config/dataSources").body().trim());
     }
 
     @Test
     public void missingValueForModeKeepsPrevious() throws Exception {
-        lookup.put("/api/config/dataSource", SPARQL);
+        lookup.put("/api/config/dataSources/dbpedia", SPARQL);
 
-        HttpResponse<String> response = lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\"}");
+        HttpResponse<String> response = lookup.put("/api/config/dataSources/dbpedia", "{\"mode\":\"sparql\"}");
 
         assertEquals(400, response.statusCode());
-        assertEquals("http://example.org/sparql", json(lookup.get("/api/config/dataSource")).get("sparqlEndpoint").asText());
+        assertTrue(response.body(), response.body().contains("dataSources.dbpedia.sparqlEndpoint"));
+        assertEquals("http://example.org/sparql", json(lookup.get("/api/config/dataSources/dbpedia")).get("sparqlEndpoint").asText());
+    }
+
+    @Test
+    public void queryWithUnknownSourceIs400() throws Exception {
+        lookup.put("/api/config/dataSources/dbpedia", SPARQL);
+
+        HttpResponse<String> response = lookup.put("/api/config/fields/label", "{\"queries\":[{\"source\":\"nope\","
+                + "\"query\":\"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"}]}");
+
+        assertEquals(response.body(), 400, response.statusCode());
+        assertTrue(response.body(), response.body().contains("label[0]") && response.body().contains("nope"));
+    }
+
+    @Test
+    public void usedDataSourceCannotBeDeleted() throws Exception {
+        lookup.put("/api/config/dataSources/dbpedia", SPARQL);
+        lookup.put("/api/config/fields/label", "{\"queries\":[{\"source\":\"dbpedia\","
+                + "\"query\":\"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"}]}");
+
+        HttpResponse<String> response = lookup.delete("/api/config/dataSources/dbpedia");
+
+        assertEquals(response.body(), 409, response.statusCode());
+        assertTrue(response.body(), response.body().contains("used by label[0]"));
+        assertFalse(response.body(), response.body().contains("unknown data source"));
+        assertEquals(200, lookup.get("/api/config/dataSources/dbpedia").statusCode());
+        assertEquals(204, lookup.delete("/api/config/fields/label").statusCode());
+        assertEquals(204, lookup.delete("/api/config/dataSources/dbpedia").statusCode());
+    }
+
+    @Test
+    public void secondSourceNeedsQueriesToNameTheirSource() throws Exception {
+        lookup.put("/api/config/dataSources/dbpedia", SPARQL);
+        lookup.put("/api/config/fields/label", "{\"queries\":[\"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"]}");
+
+        HttpResponse<String> second = lookup.put("/api/config/dataSources/local", "{\"mode\":\"tdb\",\"tdbPath\":\"/data/tdb\"}");
+
+        assertEquals(second.body(), 409, second.statusCode());
+        assertTrue(second.body(), second.body().contains("label[0]"));
+        assertEquals(404, lookup.get("/api/config/dataSources/local").statusCode());
     }
 
     @Test
@@ -101,10 +162,10 @@ public class ConfigApiTest {
         lookup.put("/api/config/search", "{\"maxResults\":5}");
         String search = lookup.get("/api/config/search").body();
 
-        HttpResponse<String> response = lookup.put("/api/config/dataSource",
+        HttpResponse<String> response = lookup.put("/api/config/dataSources/dbpedia",
                 "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"http://example.org/other\"}");
 
-        assertEquals(200, response.statusCode());
+        assertEquals(201, response.statusCode());
         assertEquals(search, lookup.get("/api/config/search").body());
     }
 
@@ -118,28 +179,18 @@ public class ConfigApiTest {
     }
 
     @Test
-    public void indexPathIsIgnoredWithWarning() throws Exception {
-        HttpResponse<String> response = lookup.put("/api/config/dataSource",
-                "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"http://example.org/sparql\",\"indexPath\":\"/elsewhere\"}");
-
-        assertEquals(200, response.statusCode());
-        assertTrue(response.body(), json(response).get("warnings").toString().contains("indexPath"));
-        assertTrue(lookup.server.getIndex().getPath().toString().contains("lookup-data"));
-    }
-
-    @Test
-    public void yamlBody() throws Exception {
+    public void yamlBodyIs415() throws Exception {
         HttpResponse<String> response = lookup.put("/api/config/search", "maxResults: 7\n", "application/yaml");
 
-        assertEquals(response.body(), 200, response.statusCode());
-        assertEquals(7, json(lookup.get("/api/config/search")).get("maxResults").asInt());
+        assertEquals(response.body(), 415, response.statusCode());
+        assertEquals(100, json(lookup.get("/api/config/search")).get("maxResults").asInt());
     }
 
     @Test
     public void rootPutIs405AndUnknownBlockIs404() throws Exception {
         HttpResponse<String> put = lookup.put("/api/config", "{}");
         assertEquals(405, put.statusCode());
-        assertTrue(put.body(), put.body().contains("/api/config/dataSource") && put.body().contains("/api/config/fields"));
+        assertTrue(put.body(), put.body().contains("/api/config/dataSources") && put.body().contains("/api/config/fields"));
         assertEquals(404, lookup.get("/api/config/nope").statusCode());
         assertEquals(404, lookup.put("/api/config/nope", "{}").statusCode());
     }
