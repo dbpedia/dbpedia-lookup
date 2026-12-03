@@ -23,16 +23,20 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * {@code /api/settings}: the two settings blocks, {@code dataSource} and {@code search}. Each
- * block is read and replaced on its own; a change only changes the configuration.
+ * {@code /api/config}: the whole configuration (read only), and the two settings blocks
+ * {@code dataSource} and {@code search}, each read and replaced on its own. The fields live
+ * below it, in {@link FieldsServlet} on {@code /api/config/fields}. A change only changes the
+ * configuration.
  */
-public class SettingsServlet extends HttpServlet {
+public class ConfigServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
     static final String DATA_SOURCE = "dataSource";
 
     static final String SEARCH = "search";
+
+    static final String FIELDS = "fields";
 
     /** The paths this servlet serves below its mapping. */
     static final List<String> SUBPATHS = List.of("", "/" + DATA_SOURCE, "/" + SEARCH);
@@ -50,15 +54,17 @@ public class SettingsServlet extends HttpServlet {
         LookupConfiguration snapshot = store.get();
 
         if (block == null) {
+            // Same structure as a -c file
             Map<String, Object> body = new LinkedHashMap<>();
             body.put(DATA_SOURCE, snapshot.getDataSource());
             body.put(SEARCH, snapshot.getSearch());
+            body.put(FIELDS, snapshot.getFields());
             Http.jsonWithETag(resp, HttpServletResponse.SC_OK, body);
         } else if (DATA_SOURCE.equals(block)) {
             DataSource dataSource = snapshot.getDataSource();
             if (dataSource == null) {
                 Http.error(resp, HttpServletResponse.SC_NOT_FOUND,
-                        "no data source is configured, set one with PUT /api/settings/dataSource");
+                        "no data source is configured, set one with PUT /api/config/dataSource");
                 return;
             }
             Http.jsonWithETag(resp, HttpServletResponse.SC_OK, dataSource);
@@ -75,7 +81,8 @@ public class SettingsServlet extends HttpServlet {
         if (block == null) {
             resp.setHeader("Allow", "GET");
             Http.error(resp, HttpServletResponse.SC_METHOD_NOT_ALLOWED,
-                    "replace one block at a time: PUT /api/settings/dataSource or PUT /api/settings/search");
+                    "change one part at a time: PUT /api/config/dataSource, PUT /api/config/search, "
+                            + "or POST /api/config/fields and PUT /api/config/fields/{name}");
             return;
         }
         if (!DATA_SOURCE.equals(block) && !SEARCH.equals(block)) {
@@ -131,6 +138,6 @@ public class SettingsServlet extends HttpServlet {
 
     private static void unknown(HttpServletResponse resp, String block) throws IOException {
         Http.error(resp, HttpServletResponse.SC_NOT_FOUND,
-                "unknown settings block '" + block + "', use dataSource or search");
+                "unknown configuration part '" + block + "', use dataSource, search or fields");
     }
 }

@@ -10,10 +10,12 @@ info:
 
     How the pieces fit together:
 
-    1. **Fields** (`/api/fields`) define what the index holds: per field a `name`, a storage
+    1. **Fields** (`/api/config/fields`) define what the index holds: per field a `name`, a storage
        `type`, default `search` behaviour and a list of SPARQL `queries` that fill it.
-    2. **Settings** (`/api/settings`) hold the `dataSource` (where index runs read data from:
-       a SPARQL endpoint, a TDB2 database or RDF files) and the global `search` settings.
+    2. **Settings** (`/api/config/dataSource`, `/api/config/search`) hold the data source
+       (where index runs read data from: a SPARQL endpoint, a TDB2 database or RDF files) and
+       the global search settings. `GET /api/config` returns the whole configuration (data
+       source, search settings and fields) in one document.
     3. **Index operations** (`/api/index/...`) run the field queries against the data source
        and write documents. Only index operations change the index.
     4. **Search** (`/api/search`) queries the defined fields.
@@ -24,8 +26,8 @@ info:
     an index run.
 
     Typical first use:
-    1. `PUT /api/settings/dataSource` (e.g. `{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}`);
-    2. `POST /api/fields` for each field; set `search.queryByDefault: true` on the fields that
+    1. `PUT /api/config/dataSource` (e.g. `{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}`);
+    2. `POST /api/config/fields` for each field; set `search.queryByDefault: true` on the fields that
        the `query` parameter should search (the default is false);
     3. `POST /api/index/run` with `values=<document URIs>` to index a few documents, or
        `POST /api/index/rebuild` to index everything the queries return. On a large endpoint
@@ -54,7 +56,7 @@ tags:
   - name: Fields
     description: Field definitions. Changing them only changes the configuration.
   - name: Settings
-    description: Data source and global search settings. Changing them only changes the configuration.
+    description: The whole configuration, the data source and the global search settings. Changing them only changes the configuration.
   - name: Index
     description: Operations that change the index. They run one at a time.
   - name: API
@@ -122,7 +124,7 @@ paths:
       summary: Search the index.
       description: |
         Searches the defined fields and returns the best matching documents. Changes nothing.
-        Use `listFields` (`GET /api/fields`) to find the field names.
+        Use `listFields` (`GET /api/config/fields`) to find the field names.
 
         **What is searched.** `query` searches every field whose `search.queryByDefault` is
         true. In addition, any defined field can be searched on its own by using its name as
@@ -206,7 +208,7 @@ paths:
         '204':
           description: The searchers were refreshed.
 
-  /api/fields:
+  /api/config/fields:
     get:
       tags: [Fields]
       operationId: listFields
@@ -298,7 +300,7 @@ paths:
           description: The field was created. `Location` points to it.
           headers:
             Location:
-              description: Path of the new field, `/api/fields/{name}`.
+              description: Path of the new field, `/api/config/fields/{name}`.
               schema:
                 type: string
             ETag:
@@ -370,10 +372,10 @@ paths:
               examples:
                 exists:
                   value:
-                    errors: ["field 'label' already exists, use PUT /api/fields/label to change it"]
+                    errors: ["field 'label' already exists, use PUT /api/config/fields/label to change it"]
                     warnings: []
 
-  /api/fields/{name}:
+  /api/config/fields/{name}:
     parameters:
       - $ref: '#/components/parameters/FieldName'
     get:
@@ -497,27 +499,29 @@ paths:
         '404':
           $ref: '#/components/responses/FieldNotFound'
 
-  /api/settings:
+  /api/config:
     get:
       tags: [Settings]
-      operationId: getSettings
-      summary: Get both settings blocks.
+      operationId: getConfiguration
+      summary: Get the whole configuration.
       description: |
-        Returns the `dataSource` block (null until one is set) and the `search` block, with an
-        `ETag`. Changes nothing. Each block is changed on its own with `updateDataSource` and
-        `updateSearchSettings`.
+        Returns the whole configuration with an `ETag`: the `dataSource` (null until one is
+        set), the `search` settings and the `fields`. The structure is the same as that of a
+        configuration file given with `-c` at startup, so the response can be saved and used to
+        set up another Lookup. Changes nothing. Each part is changed on its own with
+        `updateDataSource`, `updateSearchSettings` and the field operations.
       responses:
         '200':
-          description: Both settings blocks.
+          description: The whole configuration.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Settings'
+                $ref: '#/components/schemas/Configuration'
               examples:
-                settings:
+                configuration:
                   value:
                     dataSource:
                       mode: sparql
@@ -533,8 +537,16 @@ paths:
                       minScore: 0
                       format: JSON
                       boostFormula: null
-                noDataSource:
-                  summary: Before a data source was set
+                    fields:
+                      - name: label
+                        type: text
+                        search:
+                          weight: 10
+                          queryByDefault: true
+                        queries:
+                          - "SELECT ?s ?name WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
+                fresh:
+                  summary: A fresh Lookup, before anything was configured
                   value:
                     dataSource: null
                     search:
@@ -548,8 +560,9 @@ paths:
                       minScore: 0
                       format: JSON
                       boostFormula: null
+                    fields: []
 
-  /api/settings/dataSource:
+  /api/config/dataSource:
     get:
       tags: [Settings]
       operationId: getDataSource
@@ -577,7 +590,7 @@ paths:
               examples:
                 none:
                   value:
-                    errors: ["no data source is configured, set one with PUT /api/settings/dataSource"]
+                    errors: ["no data source is configured, set one with PUT /api/config/dataSource"]
                     warnings: []
     put:
       tags: [Settings]
@@ -644,7 +657,7 @@ paths:
                     errors: ["dataSource.sparqlEndpoint: required for mode 'sparql'"]
                     warnings: []
 
-  /api/settings/search:
+  /api/config/search:
     get:
       tags: [Settings]
       operationId: getSearchSettings
@@ -800,7 +813,7 @@ paths:
                     warnings: []
                 oldConfig:
                   value:
-                    errors: ["config: index requests no longer carry a configuration; define fields with POST /api/fields and the data source with PUT /api/settings/dataSource"]
+                    errors: ["config: index requests no longer carry a configuration; define fields with POST /api/config/fields and the data source with PUT /api/config/dataSource"]
                     warnings: []
         '409':
           $ref: '#/components/responses/NoDataSource'
@@ -1125,7 +1138,7 @@ components:
           examples:
             noDataSource:
               value:
-                errors: ["no data source is configured, set one with PUT /api/settings/dataSource"]
+                errors: ["no data source is configured, set one with PUT /api/config/dataSource"]
                 warnings: []
     IndexFailure:
       description: The index could not be written. Failing queries do not cause this; they are reported in the run report.
@@ -1432,10 +1445,10 @@ components:
           items:
             type: string
 
-    Settings:
+    Configuration:
       type: object
-      description: Both settings blocks.
-      required: [dataSource, search]
+      description: The whole configuration, in the structure of a configuration file given with `-c`.
+      required: [dataSource, search, fields]
       additionalProperties: false
       properties:
         dataSource:
@@ -1445,6 +1458,11 @@ components:
             - type: 'null'
         search:
           $ref: '#/components/schemas/SearchSettings'
+        fields:
+          type: array
+          description: The field definitions, in the order they were created.
+          items:
+            $ref: '#/components/schemas/Field'
 
     SearchForm:
       type: object

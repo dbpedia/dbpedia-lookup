@@ -91,14 +91,14 @@ public class SearchApiTest {
     public void changedWeightAppliesImmediately() throws Exception {
         double before = score(lookup.search("query", "Berlin 7"));
 
-        lookup.put("/api/fields/label", LABEL.replace("\"weight\":10", "\"weight\":1"));
+        lookup.put("/api/config/fields/label", LABEL.replace("\"weight\":10", "\"weight\":1"));
 
         assertTrue(score(lookup.search("query", "Berlin 7")) < before);
     }
 
     @Test
     public void changedQueriesLeaveTheIndexAsItIs() throws Exception {
-        lookup.put("/api/fields/label", LABEL.replace("rdf-schema#label", "rdf-schema#comment"));
+        lookup.put("/api/config/fields/label", LABEL.replace("rdf-schema#label", "rdf-schema#comment"));
 
         assertEquals(60, lookup.search("query", "berlin").get("docs").size());
     }
@@ -107,7 +107,7 @@ public class SearchApiTest {
     public void undefinedFieldInTheIndexIsNotSearched() throws Exception {
         assertEquals(60, lookup.search("legacy", "foo").get("docs").size());
 
-        assertEquals(204, lookup.delete("/api/fields/legacy").statusCode());
+        assertEquals(204, lookup.delete("/api/config/fields/legacy").statusCode());
 
         assertTrue(ids(lookup.search("legacy", "foo")).isEmpty());
         // Its stored values stay in the documents
@@ -117,21 +117,21 @@ public class SearchApiTest {
 
     @Test
     public void newDefaultResultCount() throws Exception {
-        lookup.put("/api/settings/search", "{\"maxResults\":20}");
+        lookup.put("/api/config/search", "{\"maxResults\":20}");
 
         assertEquals(20, lookup.search("query", "berlin").get("docs").size());
     }
 
     @Test
     public void capStillAppliesToOverrides() throws Exception {
-        lookup.put("/api/settings/search", "{\"maxResultsCap\":50}");
+        lookup.put("/api/config/search", "{\"maxResultsCap\":50}");
 
         assertEquals(50, lookup.search("query", "berlin", "maxResults", "500").get("docs").size());
     }
 
     @Test
     public void aliasesWork() throws Exception {
-        lookup.put("/api/fields/label", LABEL.replace("\"weight\":10", "\"weight\":10,\"aliases\":[\"name\"]"));
+        lookup.put("/api/config/fields/label", LABEL.replace("\"weight\":10", "\"weight\":10,\"aliases\":[\"name\"]"));
 
         assertEquals(List.of("http://example.org/berlin7"),
                 ids(lookup.search("name", "Berlin 7", "nameRequired", "true", "labelRequired", "true", "maxResults", "1")));
@@ -163,7 +163,7 @@ public class SearchApiTest {
             }
             for (int i = 0; i < 40; i++) {
                 String weight = "\"weight\":" + (i % 2 == 0 ? 3 : 10);
-                assertEquals(200, lookup.put("/api/fields/label", LABEL.replace("\"weight\":10", weight)).statusCode());
+                assertEquals(200, lookup.put("/api/config/fields/label", LABEL.replace("\"weight\":10", weight)).statusCode());
             }
             done.set(true);
             for (Future<Integer> search : searches) {

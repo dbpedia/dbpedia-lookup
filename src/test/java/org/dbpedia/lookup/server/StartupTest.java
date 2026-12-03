@@ -47,8 +47,8 @@ public class StartupTest {
     @Test
     public void plainStart() throws Exception {
         try (TestLookup lookup = TestLookup.start()) {
-            assertEquals("[ ]", lookup.get("/api/fields").body().trim());
-            assertEquals(200, lookup.get("/api/settings").statusCode());
+            assertEquals("[ ]", lookup.get("/api/config/fields").body().trim());
+            assertEquals(200, lookup.get("/api/config").statusCode());
             assertEquals("{\"docs\":[]}", lookup.get("/api/search?query=x").body().trim());
         }
     }
@@ -57,14 +57,14 @@ public class StartupTest {
     public void restartKeepsTheConfigurationAndETags() throws Exception {
         TestLookup lookup = TestLookup.start();
         lookup.createField(FieldsApiTest.LABEL);
-        lookup.put("/api/settings/dataSource", SettingsApiTest.SPARQL);
-        lookup.put("/api/settings/search", "{\"maxResults\":5}");
-        HttpResponse<String> fields = lookup.get("/api/fields");
-        HttpResponse<String> settings = lookup.get("/api/settings");
+        lookup.put("/api/config/dataSource", ConfigApiTest.SPARQL);
+        lookup.put("/api/config/search", "{\"maxResults\":5}");
+        HttpResponse<String> fields = lookup.get("/api/config/fields");
+        HttpResponse<String> settings = lookup.get("/api/config");
 
         try (TestLookup restarted = lookup.restart()) {
-            HttpResponse<String> fieldsAfter = restarted.get("/api/fields");
-            HttpResponse<String> settingsAfter = restarted.get("/api/settings");
+            HttpResponse<String> fieldsAfter = restarted.get("/api/config/fields");
+            HttpResponse<String> settingsAfter = restarted.get("/api/config");
             assertEquals(fields.body(), fieldsAfter.body());
             assertEquals(settings.body(), settingsAfter.body());
             assertEquals(etag(fields), etag(fieldsAfter));
@@ -78,7 +78,7 @@ public class StartupTest {
         lookup.createField("{\"name\":\"only\"}");
 
         try (TestLookup restarted = lookup.restart()) {
-            assertEquals(200, restarted.get("/api/fields/only").statusCode());
+            assertEquals(200, restarted.get("/api/config/fields/only").statusCode());
         }
     }
 
@@ -91,8 +91,8 @@ public class StartupTest {
         assertEquals(200, lookup.form("/api/index/clear").statusCode());
 
         try (TestLookup restarted = lookup.restart()) {
-            assertEquals(200, restarted.get("/api/fields/label").statusCode());
-            assertEquals("memory", json(restarted.get("/api/settings/dataSource")).get("mode").asText());
+            assertEquals(200, restarted.get("/api/config/fields/label").statusCode());
+            assertEquals("memory", json(restarted.get("/api/config/dataSource")).get("mode").asText());
         }
     }
 
@@ -113,20 +113,20 @@ public class StartupTest {
         run.join();
 
         try (TestLookup restarted = lookup.restart()) {
-            assertEquals(200, restarted.get("/api/fields/late").statusCode());
+            assertEquals(200, restarted.get("/api/config/fields/late").statusCode());
         }
     }
 
     @Test
     public void initialConfigurationForANewIndex() throws Exception {
         TestLookup lookup = TestLookup.start(new StartupOptions().setConfigFile(file(NEW_FORMAT).toString()));
-        assertEquals(200, lookup.get("/api/fields/label").statusCode());
-        assertEquals(25, json(lookup.get("/api/settings/search")).get("maxResults").asInt());
-        assertEquals("http://example.org/sparql", json(lookup.get("/api/settings/dataSource")).get("sparqlEndpoint").asText());
+        assertEquals(200, lookup.get("/api/config/fields/label").statusCode());
+        assertEquals(25, json(lookup.get("/api/config/search")).get("maxResults").asInt());
+        assertEquals("http://example.org/sparql", json(lookup.get("/api/config/dataSource")).get("sparqlEndpoint").asText());
 
         // Stored with the index: still there after a restart without -c
         try (TestLookup restarted = lookup.restart()) {
-            assertEquals(200, restarted.get("/api/fields/label").statusCode());
+            assertEquals(200, restarted.get("/api/config/fields/label").statusCode());
         }
     }
 
@@ -138,8 +138,8 @@ public class StartupTest {
 
         try (TestLookup restarted = TestLookup.start(lookup.indexPath,
                 new StartupOptions().setConfigFile(file(NEW_FORMAT).toString()))) {
-            assertEquals(200, restarted.get("/api/fields/stored").statusCode());
-            assertEquals(404, restarted.get("/api/fields/label").statusCode());
+            assertEquals(200, restarted.get("/api/config/fields/stored").statusCode());
+            assertEquals(404, restarted.get("/api/config/fields/label").statusCode());
         }
     }
 
@@ -158,15 +158,15 @@ public class StartupTest {
     public void existingInstallationStarts() throws Exception {
         Path config = Paths.get("examples", "config.yml").toAbsolutePath();
         try (TestLookup lookup = TestLookup.start(new StartupOptions().setConfigFile(config.toString()))) {
-            JsonNode fields = json(lookup.get("/api/fields"));
+            JsonNode fields = json(lookup.get("/api/config/fields"));
             assertEquals(5, fields.size());
-            JsonNode label = json(lookup.get("/api/fields/label"));
+            JsonNode label = json(lookup.get("/api/config/fields/label"));
             assertEquals(0, label.get("queries").size());
             assertTrue(label.get("search").get("highlight").asBoolean());
-            JsonNode search = json(lookup.get("/api/settings/search"));
+            JsonNode search = json(lookup.get("/api/config/search"));
             assertEquals(10000, search.get("maxResults").asInt());
             assertEquals(0.1, search.get("minScore").asDouble(), 1e-6);
-            assertEquals(404, lookup.get("/api/settings/dataSource").statusCode());
+            assertEquals(404, lookup.get("/api/config/dataSource").statusCode());
             assertEquals(200, lookup.get("/api/search?query=x").statusCode());
         }
     }
@@ -180,15 +180,15 @@ public class StartupTest {
 
         assertTrue(file.isLegacy());
         try (TestLookup lookup = TestLookup.start(new StartupOptions().setConfigFile(file(old).toString()))) {
-            JsonNode label = json(lookup.get("/api/fields/label"));
+            JsonNode label = json(lookup.get("/api/config/fields/label"));
             assertEquals("string", label.get("type").asText());
             assertEquals(10, label.get("search").get("weight").asInt());
             assertTrue(label.get("search").get("exact").asBoolean());
             assertEquals(0, label.get("queries").size());
 
-            JsonNode other = json(lookup.get("/api/fields/other"));
+            JsonNode other = json(lookup.get("/api/config/fields/other"));
             assertEquals("old default weight", 0, other.get("search").get("weight").asInt());
-            JsonNode search = json(lookup.get("/api/settings/search"));
+            JsonNode search = json(lookup.get("/api/config/search"));
             assertEquals("XML", search.get("format").asText());
             assertEquals(0, search.get("maxResults").asInt());
             assertEquals(0, search.get("exactMatchBoost").asInt());

@@ -11,7 +11,7 @@ Lookup SHALL start without any argument. It SHALL listen on port 8082 (or `-p`) 
 
 #### Scenario: Plain start
 - **WHEN** Lookup is started without arguments in an empty directory
-- **THEN** it serves `/api/search`, `/api/fields` and `/api/settings` on port 8082, `GET /api/fields` returns an empty list, and a search returns `{"docs":[]}`
+- **THEN** it serves `/api/search`, `/api/config/fields` and `/api/config` on port 8082, `GET /api/config/fields` returns an empty list, and a search returns `{"docs":[]}`
 
 #### Scenario: Container start
 - **WHEN** the image is started without a command and without a mounted config
@@ -33,7 +33,7 @@ Lookup SHALL store the field definitions and settings inside the index directory
 
 #### Scenario: Restart keeps the configuration
 - **WHEN** a client sets fields and settings and Lookup is restarted with the same index directory
-- **THEN** `GET /api/fields` and `GET /api/settings` return the same content and `ETag`s as before the restart
+- **THEN** `GET /api/config/fields` and `GET /api/config` return the same content and `ETag`s as before the restart
 
 #### Scenario: Configuration without documents
 - **WHEN** a client sets fields before any document was indexed and Lookup is restarted

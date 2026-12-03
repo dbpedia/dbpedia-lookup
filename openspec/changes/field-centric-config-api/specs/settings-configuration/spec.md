@@ -7,11 +7,11 @@ Holds the configuration that belongs to no single field: where index runs read t
 ## ADDED Requirements
 
 ### Requirement: Settings structure
-The settings SHALL consist of two blocks: `dataSource` and `search`. The same structure SHALL be used in the HTTP API and in the startup config file.
+The settings SHALL consist of two blocks: `dataSource` and `search`. Together with the field definitions they form the configuration, whose parts SHALL be served below `/api/config`: `/api/config/dataSource`, `/api/config/search` and `/api/config/fields`. The configuration SHALL have the same structure in the HTTP API and in the startup config file.
 
-#### Scenario: Both blocks
-- **WHEN** a client sends `GET /api/settings`
-- **THEN** the response has the keys `dataSource` and `search` and no others
+#### Scenario: Whole configuration
+- **WHEN** a client sends `GET /api/config`
+- **THEN** the response has the keys `dataSource`, `search` and `fields` and no others
 
 ### Requirement: Data source
 The `dataSource` block SHALL hold a `mode` of `sparql`, `tdb`, `tdb_build` or `memory`, and the values that mode needs: `sparqlEndpoint` for `sparql`; `tdbPath` for `tdb`; `tdbPath` and either `dataPath` or `collectionUri` for `tdb_build`; `dataPath` or `collectionUri` for `memory`.
@@ -47,29 +47,33 @@ Omitted search settings SHALL take defaults that give useful results: `exactMatc
 - **THEN** Lookup responds with 409 and an error message saying that no data source is configured
 
 ### Requirement: Reading settings
-`GET /api/settings` SHALL return both blocks; `GET /api/settings/dataSource` and `GET /api/settings/search` SHALL return one block each. Each response SHALL carry an `ETag` computed over a canonical form of what it returns.
+`GET /api/config` SHALL return the whole configuration (both blocks and the field definitions); `GET /api/config/dataSource` and `GET /api/config/search` SHALL return one block each. Each response SHALL carry an `ETag` computed over a canonical form of what it returns.
 
 #### Scenario: Read settings
-- **WHEN** a client sends `GET /api/settings`
-- **THEN** Lookup responds with 200, both blocks as JSON and an `ETag`
+- **WHEN** a client sends `GET /api/config`
+- **THEN** Lookup responds with 200, the whole configuration as JSON and an `ETag`
+
+#### Scenario: No write on the root
+- **WHEN** a client sends `PUT /api/config`
+- **THEN** Lookup responds with 405 and a message that names the endpoints of the single parts
 
 #### Scenario: Read the data source
-- **WHEN** a client sends `GET /api/settings/dataSource`
+- **WHEN** a client sends `GET /api/config/dataSource`
 - **THEN** Lookup responds with 200, the `dataSource` block as JSON and an `ETag`
 
 ### Requirement: Updating a settings block
-`PUT /api/settings/dataSource` and `PUT /api/settings/search` SHALL each replace one block completely and leave the other unchanged. The body SHALL be YAML or JSON. An invalid block SHALL be rejected with 400 and the previous block SHALL stay active. Index path, port and indexer tuning SHALL NOT be part of the settings; a body that contains `indexPath` SHALL be applied without it and get a warning.
+`PUT /api/config/dataSource` and `PUT /api/config/search` SHALL each replace one block completely and leave the other unchanged. The body SHALL be YAML or JSON. An invalid block SHALL be rejected with 400 and the previous block SHALL stay active. Index path, port and indexer tuning SHALL NOT be part of the settings; a body that contains `indexPath` SHALL be applied without it and get a warning.
 
 #### Scenario: Change the data source only
-- **WHEN** a client sends `PUT /api/settings/dataSource` with a new `sparqlEndpoint`
+- **WHEN** a client sends `PUT /api/config/dataSource` with a new `sparqlEndpoint`
 - **THEN** Lookup responds with 200, later index runs use the new endpoint, and the `search` block is unchanged
 
 #### Scenario: Omitted search values are reset
-- **WHEN** `maxResults` is 50 and a client sends `PUT /api/settings/search` without `maxResults`
+- **WHEN** `maxResults` is 50 and a client sends `PUT /api/config/search` without `maxResults`
 - **THEN** `maxResults` has its default afterwards
 
 #### Scenario: Index path in the body
-- **WHEN** a client sends `PUT /api/settings/dataSource` with `indexPath: /elsewhere`
+- **WHEN** a client sends `PUT /api/config/dataSource` with `indexPath: /elsewhere`
 - **THEN** Lookup applies the data source, keeps its index location and the response contains a warning about `indexPath`
 
 ### Requirement: A settings change only changes the configuration

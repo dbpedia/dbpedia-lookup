@@ -192,13 +192,13 @@ public class TestLookup implements AutoCloseable {
 
     /** Points the data source at a Turtle file, loaded into memory on each run. */
     public void memoryDataSource(Path file) throws Exception {
-        HttpResponse<String> response = put("/api/settings/dataSource",
+        HttpResponse<String> response = put("/api/config/dataSource",
                 "{\"mode\":\"memory\",\"dataPath\":" + Json.writeJson(file.toString()) + "}");
         assertEquals(response.body(), 200, response.statusCode());
     }
 
     public void createField(String json) throws Exception {
-        HttpResponse<String> response = post("/api/fields", json);
+        HttpResponse<String> response = post("/api/config/fields", json);
         assertEquals(response.body(), 201, response.statusCode());
     }
 }

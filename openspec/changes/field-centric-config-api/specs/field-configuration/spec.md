@@ -52,67 +52,67 @@ A query MAY contain the placeholder `#VALUES#`. When an index run restricts docu
 - **THEN** Lookup accepts the field and the response contains a warning naming the field and the query position
 
 ### Requirement: Reading fields
-`GET /api/fields` SHALL return all field definitions; `GET /api/fields/{name}` SHALL return one. Both SHALL carry an `ETag` header computed over a canonical form of what they return, so the same definitions always give the same `ETag`.
+`GET /api/config/fields` SHALL return all field definitions; `GET /api/config/fields/{name}` SHALL return one. Both SHALL carry an `ETag` header computed over a canonical form of what they return, so the same definitions always give the same `ETag`.
 
 #### Scenario: Read all fields
-- **WHEN** a client sends `GET /api/fields`
+- **WHEN** a client sends `GET /api/config/fields`
 - **THEN** Lookup responds with 200, a JSON list of all fields and an `ETag`
 
 #### Scenario: Unknown field
-- **WHEN** a client sends `GET /api/fields/nope` and no field `nope` exists
+- **WHEN** a client sends `GET /api/config/fields/nope` and no field `nope` exists
 - **THEN** Lookup responds with 404
 
 #### Scenario: Stable ETag
 - **WHEN** a client updates `label` with the definition it already has
-- **THEN** `GET /api/fields/label` and `GET /api/fields` return the same `ETag`s as before
+- **THEN** `GET /api/config/fields/label` and `GET /api/config/fields` return the same `ETag`s as before
 
 ### Requirement: Creating a field
-`POST /api/fields` SHALL create one field from the request body, which SHALL contain its `name`. The body SHALL be YAML or JSON. Lookup SHALL respond with 201 and a `Location` header pointing to `/api/fields/{name}`. If a field with that name exists, Lookup SHALL respond with 409. An invalid field SHALL be rejected with 400.
+`POST /api/config/fields` SHALL create one field from the request body, which SHALL contain its `name`. The body SHALL be YAML or JSON. Lookup SHALL respond with 201 and a `Location` header pointing to `/api/config/fields/{name}`. If a field with that name exists, Lookup SHALL respond with 409. An invalid field SHALL be rejected with 400.
 
 #### Scenario: Create a field
-- **WHEN** a client sends `POST /api/fields` with a valid field `comment` and no field `comment` exists
-- **THEN** Lookup responds with 201, `Location: /api/fields/comment`, and `comment` is defined
+- **WHEN** a client sends `POST /api/config/fields` with a valid field `comment` and no field `comment` exists
+- **THEN** Lookup responds with 201, `Location: /api/config/fields/comment`, and `comment` is defined
 
 #### Scenario: Field exists
-- **WHEN** a client sends `POST /api/fields` with a field `label` and `label` exists
+- **WHEN** a client sends `POST /api/config/fields` with a field `label` and `label` exists
 - **THEN** Lookup responds with 409 and `label` is unchanged
 
 #### Scenario: Missing name
-- **WHEN** a client sends `POST /api/fields` with a body without `name`
+- **WHEN** a client sends `POST /api/config/fields` with a body without `name`
 - **THEN** Lookup responds with 400
 
 ### Requirement: Updating a field
-`PUT /api/fields/{name}` SHALL replace the whole definition of an existing field with the request body. The body MAY omit `name`; if it contains a different `name`, Lookup SHALL respond with 400, because renaming is not supported. If the field does not exist, Lookup SHALL respond with 404. An invalid field SHALL be rejected with 400, leaving the field unchanged.
+`PUT /api/config/fields/{name}` SHALL replace the whole definition of an existing field with the request body. The body MAY omit `name`; if it contains a different `name`, Lookup SHALL respond with 400, because renaming is not supported. If the field does not exist, Lookup SHALL respond with 404. An invalid field SHALL be rejected with 400, leaving the field unchanged.
 
 #### Scenario: Update a field
-- **WHEN** a client sends `PUT /api/fields/label` with a new weight
+- **WHEN** a client sends `PUT /api/config/fields/label` with a new weight
 - **THEN** Lookup responds with 200 and `label` has the new weight
 
 #### Scenario: Omitted values are reset
-- **WHEN** `label` has `highlight: true` and a client sends `PUT /api/fields/label` without `highlight`
+- **WHEN** `label` has `highlight: true` and a client sends `PUT /api/config/fields/label` without `highlight`
 - **THEN** `label` has `highlight` false afterwards
 
 #### Scenario: Update unknown field
-- **WHEN** a client sends `PUT /api/fields/nope` and no field `nope` exists
+- **WHEN** a client sends `PUT /api/config/fields/nope` and no field `nope` exists
 - **THEN** Lookup responds with 404 and no field is created
 
 #### Scenario: Rename attempt
-- **WHEN** a client sends `PUT /api/fields/label` with `name: title` in the body
+- **WHEN** a client sends `PUT /api/config/fields/label` with `name: title` in the body
 - **THEN** Lookup responds with 400 and `label` is unchanged
 
 #### Scenario: Invalid update
-- **WHEN** a client sends `PUT /api/fields/label` with a query that projects three variables
+- **WHEN** a client sends `PUT /api/config/fields/label` with a query that projects three variables
 - **THEN** Lookup responds with 400 and the previous definition of `label` is still active
 
 ### Requirement: Deleting a field
-`DELETE /api/fields/{name}` SHALL remove one field. If it does not exist, Lookup SHALL respond with 404.
+`DELETE /api/config/fields/{name}` SHALL remove one field. If it does not exist, Lookup SHALL respond with 404.
 
 #### Scenario: Delete a field
-- **WHEN** a client sends `DELETE /api/fields/comment`
+- **WHEN** a client sends `DELETE /api/config/fields/comment`
 - **THEN** Lookup responds with 204 and `comment` is no longer defined
 
 #### Scenario: Delete unknown field
-- **WHEN** a client sends `DELETE /api/fields/nope` and no field `nope` exists
+- **WHEN** a client sends `DELETE /api/config/fields/nope` and no field `nope` exists
 - **THEN** Lookup responds with 404
 
 ### Requirement: A field change only changes the configuration

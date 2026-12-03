@@ -170,6 +170,6 @@ It now lives in the Lookup configuration:
 | `indexFields[].type` | the field's `type` |
 | form field `config` | removed; send only `values` and `fields` |
 
-Set the data source with `PUT /api/settings/dataSource`, add queries to the fields with
-`PUT /api/fields/{name}` (or create them with `POST /api/fields`), then send index requests
+Set the data source with `PUT /api/config/dataSource`, add queries to the fields with
+`PUT /api/config/fields/{name}` (or create them with `POST /api/config/fields`), then send index requests
 with only `values` and `fields`.

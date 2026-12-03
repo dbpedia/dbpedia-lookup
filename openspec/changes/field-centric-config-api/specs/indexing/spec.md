@@ -15,7 +15,7 @@ Fills and maintains the Lucene index from the field definitions: reindexing and 
 
 #### Scenario: Old config field is rejected
 - **WHEN** a client sends `POST /api/index/run` with a form field `config`
-- **THEN** Lookup responds with 400 and an error message pointing to `/api/fields`
+- **THEN** Lookup responds with 400 and an error message pointing to `/api/config/fields`
 
 ### Requirement: Unknown fields are rejected
 If `fields` names a field that is not defined, Lookup SHALL respond with 400, name the unknown fields, and index nothing.
@@ -66,7 +66,7 @@ When a run has `values`, a query without `#VALUES#` cannot be restricted to thos
 
 #### Scenario: Clear keeps the configuration
 - **WHEN** a client sends `POST /api/index/clear`
-- **THEN** the index has no documents and `GET /api/fields` returns the same fields as before
+- **THEN** the index has no documents and `GET /api/config/fields` returns the same fields as before
 
 ### Requirement: Rebuild
 `POST /api/index/rebuild` SHALL remove all documents and run the queries of all fields without restriction.

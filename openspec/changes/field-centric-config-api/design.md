@@ -90,7 +90,7 @@ Alternative: reject concurrent requests with 409. Waiting matches what clients d
 
 ### 9. HTTP surface
 
-- New `FieldsServlet` on `/api/fields/*` (plain CRUD: `POST` on the collection creates, `GET`, `PUT` and `DELETE` on `/{name}`; no bulk replace, so every write touches exactly one field and validation errors always refer to one definition) and `SettingsServlet` on `/api/settings/*` (`GET` for both blocks, `GET` and `PUT` per block). Bodies are read with Jackson's YAML mapper, which also reads JSON; responses are JSON.
+- New `FieldsServlet` on `/api/config/fields/*` (plain CRUD: `POST` on the collection creates, `GET`, `PUT` and `DELETE` on `/{name}`; no bulk replace, so every write touches exactly one field and validation errors always refer to one definition) and `ConfigServlet` on `/api/config` (`GET` on the root returns the whole configuration, `dataSource`, `search` and `fields`, in the structure of a `-c` file; `PUT` on the root is 405; `GET` and `PUT` on `/dataSource` and `/search`). All configuration lives below `/api/config`, so fields and settings are addressed the same way. Bodies are read with Jackson's YAML mapper, which also reads JSON; responses are JSON.
 - `LookupIndexerServlet` keeps `/api/index/run`, `/delete`, `/clear` and gains `/rebuild`. Responses are the JSON run report. HTTP status: 200 for successful and partially failed runs (`"status": "success" | "partial"`), 400 for validation errors, 409 when no data source is set.
 - CORS allows `GET,POST,PUT,DELETE,HEAD`.
 - `/api/search/refresh` stays.
@@ -166,7 +166,7 @@ Where the implementation refines or departs from the decisions above:
 
 1. Release 1.2.0 (image `ghcr.io/dbpedia/lookup:1.2.0`, jar asset).
 2. Existing deployments with `-c` keep starting; the search behaviour from the file is active, and the log warns about the old format. Indexing with the old `config` field stops working and returns 400.
-3. To migrate: write the fields with their `queries` (each former indexer config query becomes an entry in the `queries` list of its field), then either write them into a new-format `-c` file on an empty index, or create them with `POST /api/fields` and set the data source with `PUT /api/settings/dataSource`; then `POST /api/index/rebuild`. The config mount can be dropped once the configuration is stored in the index.
+3. To migrate: write the fields with their `queries` (each former indexer config query becomes an entry in the `queries` list of its field), then either write them into a new-format `-c` file on an empty index, or create them with `POST /api/config/fields` and set the data source with `PUT /api/config/dataSource`; then `POST /api/index/rebuild`. The config mount can be dropped once the configuration is stored in the index.
 4. Rollback: run 1.1.0 again with its config file. The Lucene index format is unchanged; 1.x ignores the commit data.
 
 ## Open Questions

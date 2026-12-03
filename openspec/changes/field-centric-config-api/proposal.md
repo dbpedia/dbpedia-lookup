@@ -9,8 +9,8 @@ Name, type, search behaviour and the queries that fill a field belong together. 
 ## What Changes
 
 - **Field-centric model.** A field is one definition with `name`, `type`, `search` (the default search behaviour, still overridable per request) and `queries` (a list of SPARQL `SELECT` queries that fill the field). Each query returns key and value by position: the first projected variable is the document URI, the second the value. Variable names are free; `documentVariable` is gone.
-- **Field API, plain CRUD.** `POST /api/fields` creates a field, `GET /api/fields` and `GET /api/fields/{name}` read, `PUT /api/fields/{name}` updates one field, `DELETE /api/fields/{name}` deletes it. There is no bulk replace of the field set. Invalid definitions are rejected with 400 and the previous state stays active. Reads return an `ETag`.
-- **Settings API.** Everything without a field, in two blocks: `dataSource` (SPARQL endpoint, TDB2, files or collection) and `search` (boosts, fuzzy parameters, `maxResults`, `maxResultsCap`, `minScore`, `format`, `boostFormula`). `GET /api/settings` reads both; `GET` / `PUT /api/settings/dataSource` and `/api/settings/search` read and replace one block. The data source is configuration, not part of an index request.
+- **Field API, plain CRUD.** `POST /api/config/fields` creates a field, `GET /api/config/fields` and `GET /api/config/fields/{name}` read, `PUT /api/config/fields/{name}` updates one field, `DELETE /api/config/fields/{name}` deletes it. There is no bulk replace of the field set. Invalid definitions are rejected with 400 and the previous state stays active. Reads return an `ETag`.
+- **Settings API.** Everything without a field, in two blocks: `dataSource` (SPARQL endpoint, TDB2, files or collection) and `search` (boosts, fuzzy parameters, `maxResults`, `maxResultsCap`, `minScore`, `format`, `boostFormula`). `GET /api/config` reads both; `GET` / `PUT /api/config/dataSource` and `/api/config/search` read and replace one block. The data source is configuration, not part of an index request.
 - **A configuration change only changes the configuration.** Lookup does not index, mark or report anything when fields or settings change. Search settings apply from the next search request; `type` and `queries` apply to every index run after the change.
 - **BREAKING: Index runs use the field definitions.** `POST /api/index/run` takes `values` (document URIs) and optionally `fields` (field names). It runs the queries of the named fields, or of all fields, restricted to `values` through `#VALUES#`. A field name that does not exist is a 400 and nothing is indexed. Reindexing replaces: without `fields` each document in `values` is removed and rebuilt; with `fields` only those fields are replaced in those documents. The multipart field `config` is removed.
 - `POST /api/index/delete` (remove documents by `values`) and `POST /api/index/clear` stay. New: `POST /api/index/rebuild` rebuilds the whole index from the field definitions.
@@ -25,8 +25,8 @@ Name, type, search behaviour and the queries that fill a field belong together. 
 
 ### New Capabilities
 
-- `field-configuration`: field definitions (name, type, search defaults, queries), their validation, the `/api/fields` endpoints, and how they drive search.
-- `settings-configuration`: data source and global search settings, the `/api/settings` endpoints.
+- `field-configuration`: field definitions (name, type, search defaults, queries), their validation, the `/api/config/fields` endpoints, and how they drive search.
+- `settings-configuration`: data source and global search settings, the endpoints `/api/config/dataSource` and `/api/config/search`, and `GET /api/config` for the whole configuration.
 - `indexing`: index runs over the field definitions: reindexing and removing single documents by `values`, restricting runs to fields, full rebuild, clear, and the run report.
 - `api-description`: the OpenAPI document at `/api` with content negotiation, and the rules that keep the document complete and usable for agents.
 - `server-startup`: starting without a config, persistence of fields and settings with the index, the initial config file, and reading the old config format.
@@ -37,7 +37,7 @@ None. The project has no specs yet.
 
 ## Impact
 
-- **Code:** `Main`, `LookupSearcherServlet`, `LookupIndexerServlet`, `LookupSearcher`, `LookupIndexer`, `LuceneIndexWriter`, `QuerySettings`; `LookupConfig`, `LookupField`, `IndexConfig`, `IndexField` are replaced by the new model or kept only to read the old format. New servlets for `/api/fields`, `/api/settings` and `/api` (the OpenAPI document); a hand-written `src/main/resources/openapi.yaml`.
+- **Code:** `Main`, `LookupSearcherServlet`, `LookupIndexerServlet`, `LookupSearcher`, `LookupIndexer`, `LuceneIndexWriter`, `QuerySettings`; `LookupConfig`, `LookupField`, `IndexConfig`, `IndexField` are replaced by the new model or kept only to read the old format. New servlets for `/api/config/fields`, `/api/config` and `/api` (the OpenAPI document); a hand-written `src/main/resources/openapi.yaml`.
 - **HTTP API:** new endpoints; `POST /api/index/run` changes its parameters (breaking). `/api/search` keeps its parameters and per-request overrides.
 - **Operations:** the config mount is no longer needed; the index volume now also holds the configuration. All write endpoints remain unauthenticated and must not be publicly reachable.
 - **Docs:** `README.md`, `doc/server.md`, `doc/indexing.md`, `examples/`, release notes with a migration guide.

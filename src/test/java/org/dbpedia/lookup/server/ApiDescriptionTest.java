@@ -135,7 +135,7 @@ public class ApiDescriptionTest {
 
     @Test
     public void linkHeader() throws Exception {
-        for (String path : List.of("/api/search?query=x", "/api/fields", "/api/settings", "/api/fields/nope", "/api")) {
+        for (String path : List.of("/api/search?query=x", "/api/config/fields", "/api/config", "/api/config/fields/nope", "/api")) {
             assertEquals(path, ServiceDescriptionLinkFilter.LINK, lookup.get(path).headers().firstValue("Link").orElse(null));
         }
         assertNull(lookup.get("/api/ui/swagger-ui.css").headers().firstValue("Link").orElse(null));
@@ -172,7 +172,7 @@ public class ApiDescriptionTest {
         ObjectNode copy = document.deepCopy();
         ObjectNode label = (ObjectNode) copy.at("/components/examples/LabelField/value");
         label.put("type", "fulltext");
-        ((ObjectNode) copy.at("/paths/~1api~1fields~1{name}/delete/responses/404")).removeAll();
+        ((ObjectNode) copy.at("/paths/~1api~1config~1fields~1{name}/delete/responses/404")).removeAll();
         ((ObjectNode) copy.at("/paths/~1api~1index~1clear/post/responses/200/content/application~1json")).remove("examples");
 
         List<String> problems = OpenApiContract.exampleProblems(copy);
@@ -236,7 +236,7 @@ public class ApiDescriptionTest {
 
     @Test
     public void sideEffectsStated() {
-        String description = document.at("/paths/~1api~1fields~1{name}/put/description").asText();
+        String description = document.at("/paths/~1api~1config~1fields~1{name}/put/description").asText();
 
         assertTrue(description.contains("later searches"));
         assertTrue(description.contains("later index runs"));
@@ -245,7 +245,7 @@ public class ApiDescriptionTest {
 
     @Test
     public void createFieldExamples() {
-        JsonNode create = document.at("/paths/~1api~1fields/post");
+        JsonNode create = document.at("/paths/~1api~1config~1fields/post");
         JsonNode example = create.at("/requestBody/content/application~1json/examples/label/$ref");
         JsonNode label = document.at(example.asText().substring(1)).get("value");
         for (String key : List.of("name", "type", "search", "queries")) {

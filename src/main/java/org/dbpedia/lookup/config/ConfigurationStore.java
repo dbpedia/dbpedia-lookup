@@ -36,7 +36,7 @@ public class ConfigurationStore {
             throw new ConfigurationException(400, result);
         }
         if (get().hasField(copy.getName())) {
-            throw new ConfigurationException(409, "field '" + copy.getName() + "' exists, use PUT /api/fields/"
+            throw new ConfigurationException(409, "field '" + copy.getName() + "' exists, use PUT /api/config/fields/"
                     + copy.getName() + " to change it");
         }
         apply(get().withField(copy));
@@ -46,7 +46,7 @@ public class ConfigurationStore {
     /** Replaces an existing field. 404 if it does not exist, 400 on a rename or if it is invalid. */
     public synchronized ValidationResult updateField(String name, FieldDefinition field) {
         if (!get().hasField(name)) {
-            throw new ConfigurationException(404, "field '" + name + "' does not exist, use POST /api/fields to create it");
+            throw new ConfigurationException(404, "field '" + name + "' does not exist, use POST /api/config/fields to create it");
         }
         FieldDefinition copy = field.copy();
         if (copy.getName() == null) {

@@ -9,7 +9,7 @@ configure and fill it. The complete API reference is served by Lookup itself:
 
 This page explains the concepts and the configuration. For indexing see [indexing.md](./indexing.md).
 
-> **Security:** the configuration and index endpoints (`/api/fields`, `/api/settings`,
+> **Security:** the configuration and index endpoints (`/api/config/fields`, `/api/config`,
 > `/api/index/*`) are not authenticated. Do not make them publicly reachable; expose only
 > `/api/search` (for example through a reverse proxy).
 
@@ -43,9 +43,9 @@ HTTP.
 
 The configuration has three parts, all readable and changeable over HTTP:
 
-* **fields** (`/api/fields`): what the index holds and how it is searched
-* **dataSource** (`/api/settings/dataSource`): where index runs read their data from
-* **search** (`/api/settings/search`): global search settings
+* **fields** (`/api/config/fields`): what the index holds and how it is searched
+* **dataSource** (`/api/config/dataSource`): where index runs read their data from
+* **search** (`/api/config/search`): global search settings
 
 **A configuration change only changes the configuration.** Nothing is indexed, removed or
 marked. Search defaults and search settings apply from the next search request; a field's
@@ -86,11 +86,11 @@ make it searchable, for example with `type: uri` and `exact: true`.
 
 | Request | Effect |
 |---|---|
-| `GET /api/fields` | all fields, with `ETag` |
-| `GET /api/fields/{name}` | one field, with `ETag`; 404 if unknown |
-| `POST /api/fields` | create a field from the body (must contain `name`): 201 with `Location`; 409 if it exists; 400 if invalid |
-| `PUT /api/fields/{name}` | replace a field completely (omitted values are reset to defaults): 200; 404 if unknown; 400 if invalid or renamed |
-| `DELETE /api/fields/{name}` | remove a field: 204; 404 if unknown |
+| `GET /api/config/fields` | all fields, with `ETag` |
+| `GET /api/config/fields/{name}` | one field, with `ETag`; 404 if unknown |
+| `POST /api/config/fields` | create a field from the body (must contain `name`): 201 with `Location`; 409 if it exists; 400 if invalid |
+| `PUT /api/config/fields/{name}` | replace a field completely (omitted values are reset to defaults): 200; 404 if unknown; 400 if invalid or renamed |
+| `DELETE /api/config/fields/{name}` | remove a field: 204; 404 if unknown |
 
 Bodies may be JSON or YAML. Invalid fields are rejected with all problems at once:
 
@@ -105,7 +105,7 @@ Successful writes return the stored field and warnings, for example about querie
 `#VALUES#`:
 
 ```
-curl -X POST http://localhost:8082/api/fields -H 'Content-Type: application/json' \
+curl -X POST http://localhost:8082/api/config/fields -H 'Content-Type: application/json' \
   -d '{"name":"comment","queries":["SELECT ?s ?c WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#comment> ?c . #VALUES# }"]}'
 ```
 
@@ -162,8 +162,8 @@ values.
 `collectionUri` is a Databus collection whose files are downloaded. Relative paths are resolved
 against the working directory.
 
-`GET /api/settings/dataSource` returns it (404 until one is set);
-`PUT /api/settings/dataSource` replaces it. Index runs fail with 409 while no data source is set.
+`GET /api/config/dataSource` returns it (404 until one is set);
+`PUT /api/config/dataSource` replaces it. Index runs fail with 409 while no data source is set.
 
 ### Search settings
 
@@ -180,8 +180,9 @@ against the working directory.
 | `format` | `JSON` | `JSON`, `JSON_RAW`, `JSON_FULL` or `XML` |
 | `boostFormula` | none | Lucene expression over `score` and numeric fields, e.g. `score * ln(2 + population)` |
 
-`GET /api/settings/search` returns them; `PUT /api/settings/search` replaces the block (omitted
-values are reset to their defaults). `GET /api/settings` returns both blocks.
+`GET /api/config/search` returns them; `PUT /api/config/search` replaces the block (omitted
+values are reset to their defaults). `GET /api/config` returns the whole configuration (`dataSource`, `search`
+and `fields`), in the structure of a `-c` file.
 
 ## Initial configuration file (`-c`)
 
@@ -221,7 +222,7 @@ read as a Lookup 1.x server config and translated, with a deprecation warning:
   unless given on the command line; static files are served from the config file's directory.
 
 Existing installations therefore start and search as before. To fill the fields with the new
-indexer, add `queries` to them (`PUT /api/fields/{name}`) and set a data source.
+indexer, add `queries` to them (`PUT /api/config/fields/{name}`) and set a data source.
 
 ## Searching
 

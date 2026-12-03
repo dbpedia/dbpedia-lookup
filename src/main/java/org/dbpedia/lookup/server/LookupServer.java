@@ -123,8 +123,8 @@ public class LookupServer {
         context.addServlet(SwaggerUiServlet.class, SwaggerUiServlet.PATH + "/*");
         api(ApiServlet.class, "/api", List.of(""));
         api(LookupSearcherServlet.class, "/api/search", LookupSearcherServlet.SUBPATHS);
-        api(FieldsServlet.class, "/api/fields", FieldsServlet.SUBPATHS);
-        api(SettingsServlet.class, "/api/settings", SettingsServlet.SUBPATHS);
+        api(ConfigServlet.class, "/api/config", ConfigServlet.SUBPATHS);
+        api(FieldsServlet.class, "/api/config/fields", FieldsServlet.SUBPATHS);
         api(LookupIndexerServlet.class, "/api/index", LookupIndexerServlet.SUBPATHS);
 
         if (options.getHome() != null) {
@@ -154,7 +154,7 @@ public class LookupServer {
         }
     }
 
-    /** The path specs of all registered servlets, e.g. {@code /api/fields/*}. */
+    /** The path specs of all registered servlets, e.g. {@code /api/config/fields/*}. */
     public List<String> getRoutes() {
         List<String> routes = new ArrayList<>();
         for (ServletMapping mapping : context.getServletHandler().getServletMappings()) {
@@ -163,7 +163,7 @@ public class LookupServer {
         return routes;
     }
 
-    /** The API endpoints the servlets serve, as path templates, e.g. {@code /api/fields/{name}}. */
+    /** The API endpoints the servlets serve, as path templates, e.g. {@code /api/config/fields/{name}}. */
     public List<String> getEndpoints() {
         return new ArrayList<>(endpoints);
     }

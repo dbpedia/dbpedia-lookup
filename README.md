@@ -29,10 +29,10 @@ the index over HTTP:
 
 ```
 # 1. Where index runs read data from
-curl -X PUT http://localhost:8082/api/settings/dataSource -H 'Content-Type: application/json'   -d '{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}'
+curl -X PUT http://localhost:8082/api/config/dataSource -H 'Content-Type: application/json'   -d '{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}'
 
 # 2. A field: how it is searched and which SPARQL query fills it
-curl -X POST http://localhost:8082/api/fields -H 'Content-Type: application/json' -d '{
+curl -X POST http://localhost:8082/api/config/fields -H 'Content-Type: application/json' -d '{
   "name": "label",
   "search": {"queryByDefault": true, "highlight": true},
   "queries": ["SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = \"en\") #VALUES# } LIMIT 1000"]

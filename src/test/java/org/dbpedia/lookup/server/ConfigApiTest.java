@@ -14,8 +14,8 @@ import org.junit.Test;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
-/** Scenarios of the settings-configuration spec over HTTP. */
-public class SettingsApiTest {
+/** Scenarios of the settings-configuration spec over HTTP, on /api/config. */
+public class ConfigApiTest {
 
     static final String SPARQL = "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"http://example.org/sparql\"}";
 
@@ -32,20 +32,20 @@ public class SettingsApiTest {
     }
 
     @Test
-    public void bothBlocksAndNothingElse() throws Exception {
-        HttpResponse<String> response = lookup.get("/api/settings");
+    public void wholeConfiguration() throws Exception {
+        HttpResponse<String> response = lookup.get("/api/config");
         JsonNode settings = json(response);
 
         assertEquals(200, response.statusCode());
         assertTrue(response.headers().firstValue("ETag").isPresent());
         List<String> keys = new ArrayList<>();
         settings.fieldNames().forEachRemaining(keys::add);
-        assertEquals(List.of("dataSource", "search"), keys);
+        assertEquals(List.of("dataSource", "search", "fields"), keys);
     }
 
     @Test
     public void defaults() throws Exception {
-        JsonNode search = json(lookup.get("/api/settings/search"));
+        JsonNode search = json(lookup.get("/api/config/search"));
 
         assertEquals(10, search.get("exactMatchBoost").asInt());
         assertEquals(7, search.get("prefixMatchBoost").asInt());
@@ -59,10 +59,10 @@ public class SettingsApiTest {
 
     @Test
     public void sparqlDataSource() throws Exception {
-        HttpResponse<String> response = lookup.put("/api/settings/dataSource", SPARQL);
+        HttpResponse<String> response = lookup.put("/api/config/dataSource", SPARQL);
 
         assertEquals(200, response.statusCode());
-        HttpResponse<String> read = lookup.get("/api/settings/dataSource");
+        HttpResponse<String> read = lookup.get("/api/config/dataSource");
         assertEquals(200, read.statusCode());
         assertTrue(read.headers().firstValue("ETag").isPresent());
         assertEquals("http://example.org/sparql", json(read).get("sparqlEndpoint").asText());
@@ -70,56 +70,56 @@ public class SettingsApiTest {
 
     @Test
     public void noDataSourceIs404() throws Exception {
-        assertEquals(404, lookup.get("/api/settings/dataSource").statusCode());
+        assertEquals(404, lookup.get("/api/config/dataSource").statusCode());
     }
 
     @Test
     public void missingValueForModeKeepsPrevious() throws Exception {
-        lookup.put("/api/settings/dataSource", SPARQL);
+        lookup.put("/api/config/dataSource", SPARQL);
 
-        HttpResponse<String> response = lookup.put("/api/settings/dataSource", "{\"mode\":\"sparql\"}");
+        HttpResponse<String> response = lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\"}");
 
         assertEquals(400, response.statusCode());
-        assertEquals("http://example.org/sparql", json(lookup.get("/api/settings/dataSource")).get("sparqlEndpoint").asText());
+        assertEquals("http://example.org/sparql", json(lookup.get("/api/config/dataSource")).get("sparqlEndpoint").asText());
     }
 
     @Test
     public void unknownFormatIs400() throws Exception {
-        assertEquals(400, lookup.put("/api/settings/search", "{\"format\":\"CSV\"}").statusCode());
+        assertEquals(400, lookup.put("/api/config/search", "{\"format\":\"CSV\"}").statusCode());
     }
 
     @Test
     public void invalidBoostFormulaKeepsPrevious() throws Exception {
-        String before = lookup.get("/api/settings/search").body();
+        String before = lookup.get("/api/config/search").body();
 
-        assertEquals(400, lookup.put("/api/settings/search", "{\"boostFormula\":\"1 +\"}").statusCode());
-        assertEquals(before, lookup.get("/api/settings/search").body());
+        assertEquals(400, lookup.put("/api/config/search", "{\"boostFormula\":\"1 +\"}").statusCode());
+        assertEquals(before, lookup.get("/api/config/search").body());
     }
 
     @Test
     public void changeDataSourceOnlyLeavesSearch() throws Exception {
-        lookup.put("/api/settings/search", "{\"maxResults\":5}");
-        String search = lookup.get("/api/settings/search").body();
+        lookup.put("/api/config/search", "{\"maxResults\":5}");
+        String search = lookup.get("/api/config/search").body();
 
-        HttpResponse<String> response = lookup.put("/api/settings/dataSource",
+        HttpResponse<String> response = lookup.put("/api/config/dataSource",
                 "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"http://example.org/other\"}");
 
         assertEquals(200, response.statusCode());
-        assertEquals(search, lookup.get("/api/settings/search").body());
+        assertEquals(search, lookup.get("/api/config/search").body());
     }
 
     @Test
     public void omittedSearchValuesAreReset() throws Exception {
-        lookup.put("/api/settings/search", "{\"maxResults\":50}");
+        lookup.put("/api/config/search", "{\"maxResults\":50}");
 
-        lookup.put("/api/settings/search", "{\"format\":\"JSON\"}");
+        lookup.put("/api/config/search", "{\"format\":\"JSON\"}");
 
-        assertEquals(100, json(lookup.get("/api/settings/search")).get("maxResults").asInt());
+        assertEquals(100, json(lookup.get("/api/config/search")).get("maxResults").asInt());
     }
 
     @Test
     public void indexPathIsIgnoredWithWarning() throws Exception {
-        HttpResponse<String> response = lookup.put("/api/settings/dataSource",
+        HttpResponse<String> response = lookup.put("/api/config/dataSource",
                 "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"http://example.org/sparql\",\"indexPath\":\"/elsewhere\"}");
 
         assertEquals(200, response.statusCode());
@@ -129,16 +129,18 @@ public class SettingsApiTest {
 
     @Test
     public void yamlBody() throws Exception {
-        HttpResponse<String> response = lookup.put("/api/settings/search", "maxResults: 7\n", "application/yaml");
+        HttpResponse<String> response = lookup.put("/api/config/search", "maxResults: 7\n", "application/yaml");
 
         assertEquals(response.body(), 200, response.statusCode());
-        assertEquals(7, json(lookup.get("/api/settings/search")).get("maxResults").asInt());
+        assertEquals(7, json(lookup.get("/api/config/search")).get("maxResults").asInt());
     }
 
     @Test
     public void rootPutIs405AndUnknownBlockIs404() throws Exception {
-        assertEquals(405, lookup.put("/api/settings", "{}").statusCode());
-        assertEquals(404, lookup.get("/api/settings/nope").statusCode());
-        assertEquals(404, lookup.put("/api/settings/nope", "{}").statusCode());
+        HttpResponse<String> put = lookup.put("/api/config", "{}");
+        assertEquals(405, put.statusCode());
+        assertTrue(put.body(), put.body().contains("/api/config/dataSource") && put.body().contains("/api/config/fields"));
+        assertEquals(404, lookup.get("/api/config/nope").statusCode());
+        assertEquals(404, lookup.put("/api/config/nope", "{}").statusCode());
     }
 }

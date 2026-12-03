@@ -277,7 +277,7 @@ public class LookupIndexer {
     private static void requireDataSource(LookupConfiguration configuration) {
         if (configuration.getDataSource() == null) {
             throw new ConfigurationException(409,
-                    "no data source is configured, set one with PUT /api/settings/dataSource");
+                    "no data source is configured, set one with PUT /api/config/dataSource");
         }
     }
 

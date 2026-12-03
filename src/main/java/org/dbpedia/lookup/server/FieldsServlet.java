@@ -19,7 +19,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * {@code /api/fields}: create, read, update and delete field definitions. A change only changes
+ * {@code /api/config/fields}: create, read, update and delete field definitions. A change only changes
  * the configuration; it never indexes or removes anything.
  */
 public class FieldsServlet extends HttpServlet {
@@ -61,7 +61,7 @@ public class FieldsServlet extends HttpServlet {
         try {
             FieldDefinition field = read(req);
             ValidationResult result = store.createField(field);
-            resp.setHeader("Location", "/api/fields/" + field.getName());
+            resp.setHeader("Location", "/api/config/fields/" + field.getName());
             respond(resp, HttpServletResponse.SC_CREATED, field.getName(), result);
         } catch (ConfigurationException e) {
             Http.error(resp, e);

@@ -127,7 +127,7 @@ public class IndexingTest {
                 "values", A);
 
         assertEquals(400, response.statusCode());
-        assertTrue(response.body(), response.body().contains("/api/fields"));
+        assertTrue(response.body(), response.body().contains("/api/config/fields"));
     }
 
     @Test
@@ -224,7 +224,7 @@ public class IndexingTest {
     @Test
     public void fieldWithoutQueriesKeepsItsValuesUnlessNamed() throws Exception {
         rebuild();
-        assertEquals(200, lookup.put("/api/fields/population", "{\"type\":\"numeric\"}").statusCode());
+        assertEquals(200, lookup.put("/api/config/fields/population", "{\"type\":\"numeric\"}").statusCode());
 
         run("values", A);
         assertEquals("not named: kept", "100", first(lookup.document(A), "population"));
@@ -253,7 +253,7 @@ public class IndexingTest {
         rebuild();
         assertEquals("a text label matches a single word", List.of(A), ids(lookup.search("label", "Aleph")));
 
-        HttpResponse<String> update = lookup.put("/api/fields/label",
+        HttpResponse<String> update = lookup.put("/api/config/fields/label",
                 LABEL_FIELD.replace("\"type\":\"text\"", "\"type\":\"string\""));
         assertEquals(update.body(), 200, update.statusCode());
         data(PREFIXES + "ex:a rdfs:label \"Alpha Centauri\" .\n");
@@ -296,14 +296,14 @@ public class IndexingTest {
     @Test
     public void clearKeepsTheConfiguration() throws Exception {
         rebuild();
-        String fields = lookup.get("/api/fields").body();
+        String fields = lookup.get("/api/config/fields").body();
 
         HttpResponse<String> response = lookup.form("/api/index/clear");
 
         assertEquals(200, response.statusCode());
         assertEquals(3, json(response).get("documents").get("deleted").asInt());
         assertTrue(ids(lookup.search("query", "Alpha")).isEmpty());
-        assertEquals(fields, lookup.get("/api/fields").body());
+        assertEquals(fields, lookup.get("/api/config/fields").body());
     }
 
     @Test
@@ -337,7 +337,7 @@ public class IndexingTest {
     @Test
     public void fieldChangeDuringRunUsesTheOldQueries() throws Exception {
         try (StubSparqlEndpoint endpoint = new StubSparqlEndpoint(DATA)) {
-            lookup.put("/api/settings/dataSource", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
+            lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
             CompletableFuture<HttpResponse<String>> running = CompletableFuture.supplyAsync(() -> {
                 try {
                     return lookup.form("/api/index/run", "values", A);
@@ -350,7 +350,7 @@ public class IndexingTest {
             while (endpoint.queries.isEmpty() && System.currentTimeMillis() < deadline) {
                 Thread.sleep(5);
             }
-            lookup.put("/api/fields/label", LABEL_FIELD.replace("rdf-schema#label", "rdf-schema#comment"));
+            lookup.put("/api/config/fields/label", LABEL_FIELD.replace("rdf-schema#label", "rdf-schema#comment"));
             assertEquals(200, running.get().statusCode());
             assertTrue(endpoint.queries.stream().anyMatch(q -> q.contains("rdf-schema#label")));
 
@@ -364,8 +364,8 @@ public class IndexingTest {
     @Test
     public void reportForOneFailingQuery() throws Exception {
         try (StubSparqlEndpoint endpoint = new StubSparqlEndpoint(DATA)) {
-            lookup.put("/api/settings/dataSource", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
-            lookup.put("/api/fields/label", "{\"type\":\"text\",\"search\":{\"queryByDefault\":true},\"queries\":["
+            lookup.put("/api/config/dataSource", "{\"mode\":\"sparql\",\"sparqlEndpoint\":\"" + endpoint.url() + "\"}");
+            lookup.put("/api/config/fields/label", "{\"type\":\"text\",\"search\":{\"queryByDefault\":true},\"queries\":["
                     + "\"SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }\","
                     + "\"SELECT ?s ?l WHERE { ?s <http://example.org/FAIL> ?l . #VALUES# }\"]}");
 
