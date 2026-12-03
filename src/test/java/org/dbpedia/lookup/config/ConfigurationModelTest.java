@@ -34,52 +34,52 @@ public class ConfigurationModelTest {
         FieldDefinition fromJson = Json.readYaml(json, FieldDefinition.class);
 
         assertEquals(Json.canonical(fromYaml), Json.canonical(fromJson));
-        assertEquals(10f, fromYaml.getSearch().getWeight(), 0f);
-        assertEquals(List.of("name"), fromYaml.getSearch().getAliases());
+        assertEquals(10f, fromYaml.search().weight(), 0f);
+        assertEquals(List.of("name"), fromYaml.search().aliases());
     }
 
     @Test
     public void omittedSearchValuesTakeDefaults() throws Exception {
         FieldDefinition field = Json.readYaml("name: comment\n", FieldDefinition.class);
-        SearchDefaults search = field.getSearch();
+        SearchDefaults search = field.search();
 
-        assertEquals("text", field.getType());
-        assertEquals(1f, search.getWeight(), 0f);
-        assertTrue(search.isTokenize());
-        assertFalse(search.isQueryByDefault());
-        assertFalse(search.isRequired());
-        assertFalse(search.isExact());
-        assertFalse(search.isAllowPartialMatch());
-        assertFalse(search.isHighlight());
-        assertTrue(search.getAliases().isEmpty());
-        assertTrue(field.getQueries().isEmpty());
+        assertEquals("text", field.type());
+        assertEquals(1f, search.weight(), 0f);
+        assertTrue(search.tokenize());
+        assertFalse(search.queryByDefault());
+        assertFalse(search.required());
+        assertFalse(search.exact());
+        assertFalse(search.allowPartialMatch());
+        assertFalse(search.highlight());
+        assertTrue(search.aliases().isEmpty());
+        assertTrue(field.queries().isEmpty());
     }
 
     @Test
-    public void searchSettingsDefaultsFindDocuments() {
-        SearchSettings settings = new SearchSettings();
+    public void searchSettingsDefaultsFindDocuments() throws Exception {
+        SearchSettings settings = Json.readYaml("{}", SearchSettings.class);
 
-        assertEquals(10f, settings.getExactMatchBoost(), 0f);
-        assertEquals(7f, settings.getPrefixMatchBoost(), 0f);
-        assertEquals(1f, settings.getFuzzyMatchBoost(), 0f);
-        assertEquals(2, settings.getFuzzyEditDistance());
-        assertEquals(2, settings.getFuzzyPrefixLength());
-        assertEquals(100, settings.getMaxResults());
-        assertEquals(0, settings.getMaxResultsCap());
-        assertEquals(0f, settings.getMinScore(), 0f);
-        assertEquals("JSON", settings.getFormat());
-        assertNull(settings.getBoostFormula());
+        assertEquals(10f, settings.exactMatchBoost(), 0f);
+        assertEquals(7f, settings.prefixMatchBoost(), 0f);
+        assertEquals(1f, settings.fuzzyMatchBoost(), 0f);
+        assertEquals(2, settings.fuzzyEditDistance());
+        assertEquals(2, settings.fuzzyPrefixLength());
+        assertEquals(100, settings.maxResults());
+        assertEquals(0, settings.maxResultsCap());
+        assertEquals(0f, settings.minScore(), 0f);
+        assertEquals("JSON", settings.format());
+        assertNull(settings.boostFormula());
     }
 
     @Test
     public void legacyDefaultsMatchLookup1() {
-        SearchSettings settings = SearchSettings.legacyDefaults();
+        SearchSettings settings = SearchSettings.LEGACY;
 
-        assertEquals(0f, settings.getExactMatchBoost(), 0f);
-        assertEquals(0, settings.getMaxResults());
-        assertEquals(0, settings.getFuzzyEditDistance());
-        assertEquals(0, settings.getFuzzyPrefixLength());
-        assertEquals("XML", settings.getFormat());
+        assertEquals(0f, settings.exactMatchBoost(), 0f);
+        assertEquals(0, settings.maxResults());
+        assertEquals(0, settings.fuzzyEditDistance());
+        assertEquals(0, settings.fuzzyPrefixLength());
+        assertEquals("XML", settings.format());
     }
 
     @Test

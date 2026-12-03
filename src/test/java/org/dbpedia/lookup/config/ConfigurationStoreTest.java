@@ -14,11 +14,9 @@ import org.junit.Test;
 /** Tasks 1.5 and 1.6: canonical ETags and the configuration store. */
 public class ConfigurationStoreTest {
 
-    private static FieldDefinition field(String name, float weight) {
-        FieldDefinition field = new FieldDefinition();
-        field.setName(name);
-        field.getSearch().setWeight(weight);
-        return field;
+    private static FieldDefinition field(String name, float weight, FieldQuery... queries) {
+        return new FieldDefinition(name, null, new SearchDefaults(weight, false, false, false, true, false, false, null),
+                List.of(queries));
     }
 
     @Test
@@ -47,7 +45,7 @@ public class ConfigurationStoreTest {
         second.putField("comment", field("comment", 2));
         second.putField("label", field("label", 1));
 
-        assertEquals(Json.etag(first.get().getFieldMap()), Json.etag(second.get().getFieldMap()));
+        assertEquals(Json.etag(first.get().fields()), Json.etag(second.get().fields()));
     }
 
     @Test
@@ -56,24 +54,13 @@ public class ConfigurationStoreTest {
         store.putField("label", field("label", 10));
 
         LookupConfiguration before = store.get();
-        String etagBefore = Json.etag(before.getFields());
+        String etagBefore = Json.etag(before.fields());
 
         store.putField("label", field("label", 2));
 
-        assertEquals(10f, before.getField("label").getSearch().getWeight(), 0f);
-        assertEquals(etagBefore, Json.etag(before.getFields()));
-        assertEquals(2f, store.get().getField("label").getSearch().getWeight(), 0f);
-    }
-
-    @Test
-    public void inputObjectsAreCopied() {
-        ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
-        FieldDefinition input = field("label", 10);
-        store.putField("label", input);
-
-        input.getSearch().setWeight(99);
-
-        assertEquals(10f, store.get().getField("label").getSearch().getWeight(), 0f);
+        assertEquals(10f, before.field("label").search().weight(), 0f);
+        assertEquals(etagBefore, Json.etag(before.fields()));
+        assertEquals(2f, store.get().field("label").search().weight(), 0f);
     }
 
     @Test
@@ -85,31 +72,26 @@ public class ConfigurationStoreTest {
         assertStatus(404, () -> store.deleteField("nope"));
 
         store.deleteField("label");
-        assertNull(store.get().getField("label"));
+        assertNull(store.get().field("label"));
     }
 
     @Test
     public void queriesMustFindTheirDataSource() {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
-        DataSource sparql = new DataSource();
-        sparql.setMode(DataSource.MODE_SPARQL);
-        sparql.setSparqlEndpoint("http://example.org/sparql");
+        DataSource sparql = DataSource.sparql("http://example.org/sparql");
         store.putDataSource("dbpedia", sparql);
 
-        FieldDefinition unknown = field("label", 1);
-        unknown.setQueries(List.of(new FieldQuery("nope", "SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }")));
+        FieldDefinition unknown = field("label", 1, new FieldQuery("nope", "SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }"));
         assertStatus(400, () -> store.putField("label", unknown));
 
-        FieldDefinition plain = field("label", 1);
-        plain.setQueries(List.of(FieldQuery.of("SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }")));
+        FieldDefinition plain = field("label", 1, FieldQuery.of("SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }"));
         store.putField("label", plain);
-        assertEquals("dbpedia", store.get().resolveSource(plain.getQueries().get(0)));
+        assertEquals("dbpedia", store.get().resolveSource(plain.queries().get(0)));
 
         // A second source would make the query without source ambiguous
         assertStatus(409, () -> store.putDataSource("other", sparql));
         // The query runs against dbpedia, so it cannot be removed
-        FieldDefinition named = field("label", 1);
-        named.setQueries(List.of(new FieldQuery("dbpedia", "SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }")));
+        FieldDefinition named = field("label", 1, new FieldQuery("dbpedia", "SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }"));
         store.putField("label", named);
         store.putDataSource("other", sparql);
         assertStatus(409, () -> store.deleteDataSource("dbpedia"));
@@ -121,24 +103,23 @@ public class ConfigurationStoreTest {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
         store.putField("label", field("label", 10));
 
-        FieldDefinition invalid = field("label", 2);
-        invalid.setQueries(List.of(FieldQuery.of("SELECT ?a ?b ?c WHERE { ?a ?b ?c }")));
+        FieldDefinition invalid = field("label", 2, FieldQuery.of("SELECT ?a ?b ?c WHERE { ?a ?b ?c }"));
         assertStatus(400, () -> store.putField("label", invalid));
 
-        assertEquals(10f, store.get().getField("label").getSearch().getWeight(), 0f);
+        assertEquals(10f, store.get().field("label").search().weight(), 0f);
     }
 
     @Test
     public void persistenceSeesEveryChange() {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
         String[] last = new String[1];
-        store.setPersistence(configuration -> last[0] = Json.etag(configuration.toDocument()));
+        store.setPersistence(configuration -> last[0] = Json.etag(configuration));
 
         store.putField("label", field("label", 1));
         String afterCreate = last[0];
-        store.setSearch(new SearchSettings());
+        store.setSearch(SearchSettings.DEFAULT);
         assertNotEquals(null, afterCreate);
-        assertEquals(Json.etag(store.get().toDocument()), last[0]);
+        assertEquals(Json.etag(store.get()), last[0]);
     }
 
     @Test
@@ -149,7 +130,7 @@ public class ConfigurationStoreTest {
         });
 
         assertStatus(500, () -> store.putField("label", field("label", 1)));
-        assertEquals(0, store.get().getFields().size());
+        assertEquals(0, store.get().fields().size());
     }
 
     private static void assertStatus(int status, Runnable action) {

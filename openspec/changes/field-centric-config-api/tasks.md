@@ -79,6 +79,7 @@ All tests are JUnit 4 in `src/test/java` and run with `docker buildx build --tar
 - [x] 7.3 Add `NamedEntriesServlet` with `PUT` create-or-replace (201/200), `If-None-Match: *` (412), name in the body (400), JSON-only bodies (415), `POST` 405, and `DataSourcesServlet`; verify `FieldsApiTest` and `ConfigApiTest`
 - [x] 7.4 Run each query against its own data source, open sources lazily once per run, record `source` in the run report, and verify `IndexingTest` "twoDataSourcesFillTheSameDocuments"
 - [x] 7.5 Update `openapi.yaml` (`listDataSources`, `getDataSource`, `createOrReplaceDataSource`, `deleteDataSource`, `createOrReplaceField`, `FieldQuery`, maps in `Configuration`, 415), the examples in `examples/`, `README.md`, `doc/server.md`, `doc/indexing.md` and the release notes, and verify `ContractTest`, `ApiDescriptionTest` and all tests pass
+- [x] 7.6 Make the configuration classes immutable records, merge `ConfigurationDocument` into `LookupConfiguration`, and replace `LookupConfig` with a small 1.x mapping in `ConfigFile`; verify all tests pass unchanged in behaviour
 
 ## Workflow follow-up
 

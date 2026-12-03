@@ -14,10 +14,19 @@ public class ValidationTest {
     private static final String LABEL = "<http://www.w3.org/2000/01/rdf-schema#label>";
 
     private static FieldDefinition field(String name, String... queries) {
-        FieldDefinition field = new FieldDefinition();
-        field.setName(name);
-        field.setQueries(java.util.Arrays.stream(queries).map(FieldQuery::of).toList());
-        return field;
+        return typed(name, null, queries);
+    }
+
+    private static FieldDefinition typed(String name, String type, String... queries) {
+        return new FieldDefinition(name, type, null, java.util.Arrays.stream(queries).map(FieldQuery::of).toList());
+    }
+
+    private static SearchSettings search(String yaml) {
+        try {
+            return Json.readYaml(yaml, SearchSettings.class);
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static ValidationResult validate(FieldDefinition field) {
@@ -86,16 +95,14 @@ public class ValidationTest {
 
     @Test
     public void allErrorsAreCollected() {
-        FieldDefinition field = field("label", "SELECT * WHERE { ?s ?p ?o }", "ASK { ?s ?p ?o }");
-        field.setType("fulltext");
+        FieldDefinition field = typed("label", "fulltext", "SELECT * WHERE { ?s ?p ?o }", "ASK { ?s ?p ?o }");
         ValidationResult result = validate(field);
         assertEquals(3, result.getErrors().size());
     }
 
     @Test
     public void unknownTypeIsRejected() {
-        FieldDefinition field = field("label");
-        field.setType("fulltext");
+        FieldDefinition field = typed("label", "fulltext");
         ValidationResult result = validate(field);
         assertFalse(result.isValid());
         assertTrue(result.getErrors().get(0).contains("label"));
@@ -121,7 +128,7 @@ public class ValidationTest {
     @Test
     public void aFieldDefinedTwiceInAFileIsRejected() {
         try {
-            Json.readYaml("fields:\n  label:\n    type: text\n  label:\n    type: string\n", ConfigurationDocument.class);
+            Json.readYaml("fields:\n  label:\n    type: text\n  label:\n    type: string\n", LookupConfiguration.class);
             org.junit.Assert.fail("a duplicate key must be rejected");
         } catch (java.io.IOException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("label"));
@@ -130,15 +137,15 @@ public class ValidationTest {
 
     @Test
     public void queryWithoutSourceNeedsASingleDataSource() throws Exception {
-        ConfigurationDocument document = Json.readYaml("dataSources:\n"
+        LookupConfiguration configuration = Json.readYaml("dataSources:\n"
                 + "  a:\n    mode: sparql\n    sparqlEndpoint: http://example.org/a\n"
                 + "  b:\n    mode: sparql\n    sparqlEndpoint: http://example.org/b\n"
                 + "fields:\n  label:\n    queries:\n"
                 + "      - \"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"\n"
                 + "      - source: c\n        query: \"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"\n",
-                ConfigurationDocument.class);
+                LookupConfiguration.class);
 
-        ValidationResult result = Validation.validateDocument(document);
+        ValidationResult result = Validation.validateConfiguration(configuration);
 
         assertTrue(result.getErrors().toString(), result.getErrors().toString().contains("label[0]"));
         assertTrue(result.getErrors().toString(), result.getErrors().toString().contains("'c'"));
@@ -146,29 +153,23 @@ public class ValidationTest {
 
     @Test
     public void unknownFormatIsRejected() {
-        SearchSettings settings = new SearchSettings();
-        settings.setFormat("CSV");
-        assertFalse(Validation.validateSearch(settings).isValid());
+        assertFalse(Validation.validateSearch(search("format: CSV")).isValid());
 
-        settings.setFormat("json_full");
+        SearchSettings settings = search("format: json_full");
         assertTrue(Validation.validateSearch(settings).isValid());
-        assertEquals("JSON_FULL", settings.getFormat());
+        assertEquals("JSON_FULL", settings.format());
     }
 
     @Test
     public void invalidBoostFormulaIsRejected() {
-        SearchSettings settings = new SearchSettings();
-        settings.setBoostFormula("ln(refCount +");
-        assertFalse(Validation.validateSearch(settings).isValid());
+        assertFalse(Validation.validateSearch(search("boostFormula: ln(refCount +")).isValid());
 
-        settings.setBoostFormula("ln(refCount + 1)");
+        SearchSettings settings = search("boostFormula: ln(refCount + 1)");
         assertTrue(Validation.validateSearch(settings).getErrors().toString(), Validation.validateSearch(settings).isValid());
     }
 
     @Test
     public void fuzzyEditDistanceIsLimitedToTwo() {
-        SearchSettings settings = new SearchSettings();
-        settings.setFuzzyEditDistance(3);
-        assertFalse(Validation.validateSearch(settings).isValid());
+        assertFalse(Validation.validateSearch(search("fuzzyEditDistance: 3")).isValid());
     }
 }

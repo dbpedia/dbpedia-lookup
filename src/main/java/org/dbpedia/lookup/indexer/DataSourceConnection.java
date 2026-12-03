@@ -41,17 +41,17 @@ abstract class DataSourceConnection implements AutoCloseable {
     }
 
     static DataSourceConnection open(DataSource source) {
-        switch (source.getMode()) {
+        switch (source.mode()) {
             case DataSource.MODE_SPARQL:
-                return new Sparql(source.getSparqlEndpoint());
+                return new Sparql(source.sparqlEndpoint());
             case DataSource.MODE_TDB:
-                return new Local(DatasetFactory.wrap(DatabaseMgr.connectDatasetGraph(source.getTdbPath())), true);
+                return new Local(DatasetFactory.wrap(DatabaseMgr.connectDatasetGraph(source.tdbPath())), true);
             case DataSource.MODE_TDB_BUILD:
                 return new Local(DatasetFactory.wrap(build(source)), true);
             case DataSource.MODE_MEMORY:
                 return new Local(memory(source), false);
             default:
-                throw new IllegalArgumentException("unknown data source mode " + source.getMode());
+                throw new IllegalArgumentException("unknown data source mode " + source.mode());
         }
     }
 
@@ -105,7 +105,7 @@ abstract class DataSourceConnection implements AutoCloseable {
     }
 
     private static DatasetGraph build(DataSource source) {
-        DatasetGraph graph = DatabaseMgr.connectDatasetGraph(source.getTdbPath());
+        DatasetGraph graph = DatabaseMgr.connectDatasetGraph(source.tdbPath());
         graph.begin(ReadWrite.WRITE);
         graph.clear();
         graph.commit();
@@ -118,7 +118,7 @@ abstract class DataSourceConnection implements AutoCloseable {
             }
         });
         for (File file : files(source)) {
-            logger.info("Loading " + file.getPath() + " into " + source.getTdbPath());
+            logger.info("Loading " + file.getPath() + " into " + source.tdbPath());
             loader.startBulk();
             try {
                 loader.load(file.getPath());
@@ -133,12 +133,12 @@ abstract class DataSourceConnection implements AutoCloseable {
 
     /** The RDF files of a data source: the Databus collection's files, or those at dataPath. */
     static List<File> files(DataSource source) {
-        if (source.getCollectionUri() != null) {
-            return Arrays.asList(DatabusUtils.loadDatabusFiles(source.getCollectionUri(), logger));
+        if (source.collectionUri() != null) {
+            return Arrays.asList(DatabusUtils.loadDatabusFiles(source.collectionUri(), logger));
         }
-        File data = new File(source.getDataPath());
+        File data = new File(source.dataPath());
         if (!data.exists()) {
-            throw new IllegalStateException("dataPath " + source.getDataPath() + " does not exist");
+            throw new IllegalStateException("dataPath " + source.dataPath() + " does not exist");
         }
         if (data.isDirectory()) {
             File[] found = data.listFiles(new RDFFileFilter());

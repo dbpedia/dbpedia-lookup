@@ -62,12 +62,12 @@ public class StartupTest {
             lookup.put("/api/config/search", "{\"maxResults\":5}");
 
             ConfigFile file = ConfigFile.read(lookup.configFile().toString());
-            assertTrue(file.getDocument().getFields().containsKey("label"));
-            assertEquals(5, file.getDocument().getSearch().getMaxResults());
+            assertTrue(file.getConfiguration().fields().containsKey("label"));
+            assertEquals(5, file.getConfiguration().search().maxResults());
             assertTrue(Files.readString(lookup.configFile()).startsWith("# DBpedia Lookup configuration."));
 
             assertEquals(204, lookup.delete("/api/config/fields/label").statusCode());
-            assertTrue(ConfigFile.read(lookup.configFile().toString()).getDocument().getFields().isEmpty());
+            assertTrue(ConfigFile.read(lookup.configFile().toString()).getConfiguration().fields().isEmpty());
         }
     }
 
@@ -271,8 +271,8 @@ public class StartupTest {
         ConfigFile file = ConfigFile.read(file("indexPath: ./index\nmaxResults: 5\n").toString());
 
         assertTrue(file.isLegacy());
-        assertTrue(file.getDocument().getFields().isEmpty());
-        assertEquals(5, file.getDocument().getSearch().getMaxResults());
+        assertTrue(file.getConfiguration().fields().isEmpty());
+        assertEquals(5, file.getConfiguration().search().maxResults());
     }
 
     @Test
@@ -302,7 +302,7 @@ public class StartupTest {
     @Test
     public void noConfigFileMeansNoDataSource() throws Exception {
         try (TestLookup lookup = TestLookup.start()) {
-            assertTrue(lookup.server.getStore().get().getDataSourceMap().isEmpty());
+            assertTrue(lookup.server.getStore().get().dataSources().isEmpty());
         }
     }
 }

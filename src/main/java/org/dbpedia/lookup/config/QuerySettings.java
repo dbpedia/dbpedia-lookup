@@ -47,16 +47,16 @@ public class QuerySettings {
 	private final String boostFormula;
 
 	public QuerySettings(SearchSettings settings) {
-		exactMatchBoost = settings.getExactMatchBoost();
-		prefixMatchBoost = settings.getPrefixMatchBoost();
-		maxResults = settings.getMaxResults();
-		maxResultsCap = settings.getMaxResultsCap();
-		format = settings.getFormat();
-		minScore = settings.getMinScore();
-		fuzzyEditDistance = settings.getFuzzyEditDistance();
-		fuzzyMatchBoost = settings.getFuzzyMatchBoost();
-		fuzzyPrefixLength = settings.getFuzzyPrefixLength();
-		boostFormula = settings.getBoostFormula();
+		exactMatchBoost = settings.exactMatchBoost();
+		prefixMatchBoost = settings.prefixMatchBoost();
+		maxResults = settings.maxResults();
+		maxResultsCap = settings.maxResultsCap();
+		format = settings.format();
+		minScore = settings.minScore();
+		fuzzyEditDistance = settings.fuzzyEditDistance();
+		fuzzyMatchBoost = settings.fuzzyMatchBoost();
+		fuzzyPrefixLength = settings.fuzzyPrefixLength();
+		boostFormula = settings.boostFormula();
 
 		if (format == null || format.equals("")) {
 			format = SearchSettings.FORMAT_JSON;

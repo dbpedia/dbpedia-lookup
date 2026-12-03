@@ -42,9 +42,9 @@ public class ConfigServlet extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String part = Http.segment(req);
         if (part == null) {
-            Http.jsonWithETag(resp, HttpServletResponse.SC_OK, store.get().toDocument());
+            Http.jsonWithETag(resp, HttpServletResponse.SC_OK, store.get());
         } else if (SEARCH.equals(part)) {
-            Http.jsonWithETag(resp, HttpServletResponse.SC_OK, store.get().getSearch());
+            Http.jsonWithETag(resp, HttpServletResponse.SC_OK, store.get().search());
         } else {
             unknown(resp, part);
         }
@@ -68,9 +68,9 @@ public class ConfigServlet extends HttpServlet {
             SearchSettings search = Http.readJson(req, SEARCH, SearchSettings.class);
             ValidationResult warnings = new ValidationResult();
             SearchSettings stored = store.atomically(() -> {
-                Http.requirePreconditions(req, store.get().getSearch());
+                Http.requirePreconditions(req, store.get().search());
                 warnings.merge(store.setSearch(search));
-                return store.get().getSearch();
+                return store.get().search();
             });
             Map<String, Object> response = new LinkedHashMap<>();
             response.put(SEARCH, stored);

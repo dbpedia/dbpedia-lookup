@@ -126,7 +126,7 @@ public class LookupSearcherServlet extends HttpServlet {
         String query = RequestUtils.getStringParameter(req, PARAM_QUERY, null);
         String join = RequestUtils.getStringParameter(req, PARAM_JOIN, null);
 
-        QuerySettings settings = new QuerySettings(snapshot.getSearch());
+        QuerySettings settings = new QuerySettings(snapshot.search());
         settings.parse(req);
 
         HashMap<LookupField, String> queryMap = createQueryMap(snapshot, req, query);
@@ -186,7 +186,7 @@ public class LookupSearcherServlet extends HttpServlet {
 
         HashMap<LookupField, String> result = new HashMap<>();
 
-        for (FieldDefinition definition : snapshot.getFields()) {
+        for (FieldDefinition definition : snapshot.fieldList()) {
             LookupField queryField = LookupField.from(definition);
             String fieldRequired = req.getParameter(queryField.getName() + QUERY_SUFFIX_REQUIRED);
             if (fieldRequired != null) {

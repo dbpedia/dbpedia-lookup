@@ -19,7 +19,7 @@ public class ExamplesTest {
         for (String name : List.of("dbpedia.yml", "wikidata-people.yml", "ontology-files.yml", "databus-collection.yml")) {
             ConfigFile file = ConfigFile.read(Paths.get("examples", name).toString());
             assertFalse(name, file.isLegacy());
-            assertFalse(name, file.getDocument().getFields().isEmpty());
+            assertFalse(name, file.getConfiguration().fields().isEmpty());
         }
     }
 

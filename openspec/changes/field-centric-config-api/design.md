@@ -36,7 +36,7 @@ Alternatives: a read/write lock around a mutable config (blocks searches during 
 
 ### 2. Field model and validation
 
-New classes `FieldDefinition` (`type`, `search`, `queries`; the name is its key, set from the map and not serialized), `FieldQuery` (`source`, `query`) and `SearchDefaults`. `LookupField` stays as the per-request working copy used by `LookupSearcher` (built from a `FieldDefinition` and then overridden by request parameters, as `createQueryMap` does today), so the scoring code is untouched.
+New classes `FieldDefinition` (`type`, `search`, `queries`; the name is its key, set from the map and not serialized), `FieldQuery` (`source`, `query`) and `SearchDefaults`. The configuration classes are immutable records; a `@JsonCreator` factory fills omitted values with their defaults, so nothing needs defensive copies. `LookupField` stays as the per-request working copy used by `LookupSearcher` (built from a `FieldDefinition` and then overridden by request parameters, as `createQueryMap` does today), so the scoring code is untouched.
 
 Query validation uses Jena's `QueryFactory.create`. `#VALUES#` is a SPARQL comment, so the query parses with the placeholder in place. Checks: `isSelectType()`, not `isQueryResultStar()`, `getProjectVars().size() == 2`. The name of the first projected variable is stored with the parsed query and used to build the `VALUES` clause; the placeholder is replaced textually, as today.
 
@@ -130,7 +130,7 @@ The webjar adds a few MB to the jar. The `/api/ui/*` assets are excluded from th
 
 ### 13. What is removed
 
-The `configpath` init parameter and the second load in `LookupSearcherServlet`, `populateFieldsFromIndex()` and `createLookupField()`, the `config` multipart field, `IndexConfig`/`IndexField` as an API format, and the dead code in `LuceneIndexWriter` (commented constructors, `purge`). `LookupConfig` stays only as the reader for the 1.x format.
+The `configpath` init parameter and the second load in `LookupSearcherServlet`, `populateFieldsFromIndex()` and `createLookupField()`, the `config` multipart field, `IndexConfig`/`IndexField` as an API format, and the dead code in `LuceneIndexWriter` (commented constructors, `purge`). `LookupConfig` and `ConfigurationDocument` are removed: a small private mapping in `ConfigFile` reads the 1.x format, and `LookupConfiguration` is both the snapshot and the serialized form.
 
 ### 14. Implementation notes
 

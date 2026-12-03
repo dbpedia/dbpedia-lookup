@@ -14,12 +14,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.dbpedia.lookup.Constants;
-import org.dbpedia.lookup.config.ConfigurationDocument;
 import org.dbpedia.lookup.config.ConfigurationException;
 import org.dbpedia.lookup.config.FieldDefinition;
 import org.dbpedia.lookup.config.Json;
-import org.dbpedia.lookup.config.LookupConfig;
 import org.dbpedia.lookup.config.LookupConfiguration;
 import org.dbpedia.lookup.config.LookupField;
 import org.dbpedia.lookup.config.SearchDefaults;
@@ -50,14 +47,14 @@ public final class ConfigFile {
 
     private static final Set<String> KEYS = Set.of("dataSources", "search", "fields");
 
-    private final ConfigurationDocument document;
+    private final LookupConfiguration configuration;
 
     private final boolean legacy;
 
     private final StartupOptions legacyOptions = new StartupOptions();
 
-    private ConfigFile(ConfigurationDocument document, boolean legacy) {
-        this.document = document;
+    private ConfigFile(LookupConfiguration configuration, boolean legacy) {
+        this.configuration = configuration;
         this.legacy = legacy;
     }
 
@@ -73,19 +70,19 @@ public final class ConfigFile {
 
         ConfigFile file;
         if (tree == null || tree.isMissingNode() || tree.isNull()) {
-            file = new ConfigFile(new ConfigurationDocument(), false);
+            file = new ConfigFile(LookupConfiguration.empty(), false);
         } else if (!tree.isObject()) {
             throw new IOException(path + ": expected a YAML map with dataSources, search and fields");
         } else if (tree.has("dataSource")) {
             throw new IOException(path + ": dataSource is now dataSources, a map from a name of your choice to each "
                     + "data source; see doc/server.md");
         } else if (isCurrentFormat(tree)) {
-            file = new ConfigFile(Json.convert(tree, ConfigurationDocument.class), false);
+            file = new ConfigFile(Json.convert(tree, LookupConfiguration.class), false);
         } else {
-            file = translate(path);
+            file = translate(path, tree);
         }
 
-        ValidationResult result = Validation.validateDocument(file.document);
+        ValidationResult result = Validation.validateConfiguration(file.configuration);
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
@@ -102,54 +99,61 @@ public final class ConfigFile {
         return true;
     }
 
+    /** The top-level keys of a Lookup 1.x server config; any other key is an error, as in 1.x. */
+    @SuppressWarnings("unused")
+    private static final class LegacyConfig {
+        public String version;
+        public String indexPath;
+        public LookupField[] lookupFields;
+        public float exactMatchBoost;
+        public float prefixMatchBoost;
+        public float fuzzyMatchBoost;
+        public int fuzzyEditDistance;
+        public int fuzzyPrefixLength;
+        public int maxResults;
+        public int maxResultsCap;
+        public float minScore;
+        public String format;
+        public String boostFormula;
+        public String formatTemplate;
+        public int logInterval;
+        public int maxBufferedDocs;
+    }
+
     /** Translates a 1.x config so that it behaves exactly as it did in 1.x. */
-    private static ConfigFile translate(String path) throws IOException {
-        LookupConfig old;
+    private static ConfigFile translate(String path, JsonNode tree) throws IOException {
+        LegacyConfig old;
         try {
-            old = LookupConfig.Load(path);
+            old = Json.convert(tree, LegacyConfig.class);
         } catch (Exception e) {
             throw new IOException(path + ": neither the current format (dataSources, search, fields) nor a valid 1.x config: "
                     + e.getMessage(), e);
         }
 
-        ConfigurationDocument document = new ConfigurationDocument();
-
         Map<String, FieldDefinition> fields = new LinkedHashMap<>();
-        if (old.getLookupFields() != null) {
-            for (LookupField field : old.getLookupFields()) {
+        if (old.lookupFields != null) {
+            for (LookupField field : old.lookupFields) {
                 fields.put(field.getName(), translate(field));
             }
         }
-        document.setFields(fields);
 
         // 1.x copied every value from the file, so an omitted number was 0 and an omitted format XML
-        SearchSettings search = SearchSettings.legacyDefaults();
-        search.setExactMatchBoost(old.getExactMatchBoost());
-        search.setPrefixMatchBoost(old.getPrefixMatchBoost());
-        search.setFuzzyMatchBoost(old.getFuzzyMatchBoost());
-        search.setFuzzyEditDistance(old.getFuzzyEditDistance());
-        search.setFuzzyPrefixLength(old.getFuzzyPrefixLength());
-        search.setMaxResults(old.getMaxResults());
-        search.setMaxResultsCap(old.getMaxResultsCap());
-        search.setMinScore(old.getMinScore());
-        if (old.getFormat() != null && !old.getFormat().isEmpty()) {
-            search.setFormat(old.getFormat());
-        }
-        search.setBoostFormula(old.getBoostFormula());
-        document.setSearch(search);
+        SearchSettings search = new SearchSettings(old.exactMatchBoost, old.prefixMatchBoost, old.fuzzyMatchBoost,
+                old.fuzzyEditDistance, old.fuzzyPrefixLength, old.maxResults, old.maxResultsCap, old.minScore,
+                old.format == null || old.format.isEmpty() ? SearchSettings.FORMAT_XML : old.format, old.boostFormula);
 
-        ConfigFile file = new ConfigFile(document, true);
-        if (old.getIndexPath() != null) {
-            file.legacyOptions.setIndexPath(old.getIndexPath());
+        ConfigFile file = new ConfigFile(new LookupConfiguration(null, search, fields), true);
+        if (old.indexPath != null) {
+            file.legacyOptions.setIndexPath(old.indexPath);
         }
-        if (old.getMaxBufferedDocs() > 0) {
-            file.legacyOptions.setMaxBufferedDocs(old.getMaxBufferedDocs());
+        if (old.maxBufferedDocs > 0) {
+            file.legacyOptions.setMaxBufferedDocs(old.maxBufferedDocs);
         }
-        if (old.getLogInterval() > 0) {
-            file.legacyOptions.setLogInterval(old.getLogInterval());
+        if (old.logInterval > 0) {
+            file.legacyOptions.setLogInterval(old.logInterval);
         }
-        if (old.getFormatTemplate() != null) {
-            file.legacyOptions.setFormatTemplate(old.getFormatTemplate());
+        if (old.formatTemplate != null) {
+            file.legacyOptions.setFormatTemplate(old.formatTemplate);
         }
         File parent = new File(path).getAbsoluteFile().getParentFile();
         if (parent != null) {
@@ -159,23 +163,10 @@ public final class ConfigFile {
     }
 
     private static FieldDefinition translate(LookupField old) {
-        FieldDefinition field = new FieldDefinition();
-        field.setName(old.getName());
-        field.setType(old.getType() == null ? Constants.CONFIG_FIELD_TYPE_TEXT : old.getType());
-
-        SearchDefaults search = new SearchDefaults();
-        search.setWeight(old.getWeight());
-        search.setQueryByDefault(old.isQueryByDefault());
-        search.setRequired(old.isRequired());
-        search.setExact(old.isExact());
-        search.setTokenize(old.tokenize());
-        search.setAllowPartialMatch(old.isAllowPartialMatch());
-        search.setHighlight(old.isHighlight());
-        if (old.getAliases() != null) {
-            search.setAliases(List.of(old.getAliases()));
-        }
-        field.setSearch(search);
-        return field;
+        SearchDefaults search = new SearchDefaults(old.getWeight(), old.isQueryByDefault(), old.isRequired(),
+                old.isExact(), old.tokenize(), old.isAllowPartialMatch(), old.isHighlight(),
+                old.getAliases() == null ? null : List.of(old.getAliases()));
+        return new FieldDefinition(old.getName(), old.getType(), search, null);
     }
 
     /**
@@ -184,7 +175,7 @@ public final class ConfigFile {
      * (e.g. a single file bind-mounted into a container) it is overwritten in place.
      */
     public static void write(Path path, LookupConfiguration configuration) throws IOException {
-        byte[] content = (HEADER + Json.writeYaml(configuration.toDocument())).getBytes(StandardCharsets.UTF_8);
+        byte[] content = (HEADER + Json.writeYaml(configuration)).getBytes(StandardCharsets.UTF_8);
         Path target = path.toAbsolutePath();
         Files.createDirectories(target.getParent());
         Path temp = Files.createTempFile(target.getParent(), "." + target.getFileName(), ".tmp");
@@ -204,8 +195,8 @@ public final class ConfigFile {
         }
     }
 
-    public ConfigurationDocument getDocument() {
-        return document;
+    public LookupConfiguration getConfiguration() {
+        return configuration;
     }
 
     public boolean isLegacy() {

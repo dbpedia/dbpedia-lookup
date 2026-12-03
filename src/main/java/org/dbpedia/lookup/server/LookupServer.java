@@ -97,8 +97,8 @@ public class LookupServer {
 
         store = new ConfigurationStore(LookupConfiguration.empty());
         if (file != null) {
-            store.replace(file.getDocument());
-            logger.info("Using the configuration from " + configSource + " (" + file.getDocument().getFields().size()
+            store.replace(file.getConfiguration());
+            logger.info("Using the configuration from " + configSource + " (" + file.getConfiguration().fields().size()
                     + " fields)");
         } else {
             logger.info("No configuration file at " + configPath + " yet: no fields and default settings. "

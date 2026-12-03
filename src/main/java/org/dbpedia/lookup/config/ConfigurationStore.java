@@ -69,20 +69,19 @@ public class ConfigurationStore {
      * source that does not exist. The result says whether the field was created.
      */
     public synchronized Change putField(String name, FieldDefinition field) {
-        FieldDefinition copy = field.copy();
-        copy.setName(name);
-        ValidationResult result = Validation.validateField(copy);
+        FieldDefinition named = field.withName(name);
+        ValidationResult result = Validation.validateField(named);
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        boolean created = !get().hasField(name);
-        apply(get().withField(copy), 400);
+        boolean created = get().field(name) == null;
+        apply(get().withField(named), 400);
         return new Change(created, result);
     }
 
     /** Deletes a field. 404 if it does not exist. */
     public synchronized void deleteField(String name) {
-        if (!get().hasField(name)) {
+        if (get().field(name) == null) {
             throw new ConfigurationException(404, "field '" + name + "' does not exist");
         }
         apply(get().withoutField(name), 400);
@@ -93,27 +92,26 @@ public class ConfigurationStore {
      * would leave queries without {@code source} with more than one data source to choose from.
      */
     public synchronized Change putDataSource(String name, DataSource dataSource) {
-        DataSource copy = dataSource.copy();
-        ValidationResult result = Validation.validateDataSource(name, copy);
+        ValidationResult result = Validation.validateDataSource(name, dataSource);
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        boolean created = get().getDataSource(name) == null;
-        apply(get().withDataSource(name, copy), 409);
+        boolean created = get().dataSource(name) == null;
+        apply(get().withDataSource(name, dataSource), 409);
         return new Change(created, result);
     }
 
     /** Deletes a data source. 404 if it does not exist, 409 if queries still run against it. */
     public synchronized void deleteDataSource(String name) {
-        if (get().getDataSource(name) == null) {
+        if (get().dataSource(name) == null) {
             throw new ConfigurationException(404, "data source '" + name + "' does not exist");
         }
         List<String> users = new ArrayList<>();
-        for (FieldDefinition field : get().getFields()) {
-            List<FieldQuery> queries = field.getQueries();
+        for (FieldDefinition field : get().fieldList()) {
+            List<FieldQuery> queries = field.queries();
             for (int i = 0; i < queries.size(); i++) {
                 if (name.equals(get().resolveSource(queries.get(i)))) {
-                    users.add(field.getName() + "[" + i + "]");
+                    users.add(field.name() + "[" + i + "]");
                 }
             }
         }
@@ -125,22 +123,21 @@ public class ConfigurationStore {
     }
 
     public synchronized ValidationResult setSearch(SearchSettings search) {
-        SearchSettings copy = search.copy();
-        ValidationResult result = Validation.validateSearch(copy);
+        ValidationResult result = Validation.validateSearch(search);
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        apply(get().withSearch(copy), 400);
+        apply(get().withSearch(search), 400);
         return result;
     }
 
     /** Replaces the whole configuration, e.g. from a startup file. 400 if it is invalid. */
-    public synchronized ValidationResult replace(ConfigurationDocument document) {
-        ValidationResult result = Validation.validateDocument(document);
+    public synchronized ValidationResult replace(LookupConfiguration configuration) {
+        ValidationResult result = Validation.validateConfiguration(configuration);
         if (!result.isValid()) {
             throw new ConfigurationException(400, result);
         }
-        apply(LookupConfiguration.fromDocument(document), 400);
+        apply(configuration, 400);
         return result;
     }
 

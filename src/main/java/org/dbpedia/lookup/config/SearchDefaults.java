@@ -1,108 +1,37 @@
 package org.dbpedia.lookup.config;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 /**
  * The default search behaviour of one field. Every value can still be overridden per request
- * (e.g. {@code labelWeight=2}).
+ * (e.g. {@code labelWeight=2}). Omitted values take their defaults: weight 1, tokenize true,
+ * every other flag false, no aliases.
  */
 @JsonPropertyOrder({ "weight", "queryByDefault", "required", "exact", "tokenize", "allowPartialMatch", "highlight",
         "aliases" })
-public class SearchDefaults {
+public record SearchDefaults(float weight, boolean queryByDefault, boolean required, boolean exact,
+        boolean tokenize, boolean allowPartialMatch, boolean highlight, List<String> aliases) {
 
-    private float weight = 1f;
+    public static final SearchDefaults DEFAULT = new SearchDefaults(1f, false, false, false, true, false, false, null);
 
-    private boolean queryByDefault;
-
-    private boolean required;
-
-    private boolean exact;
-
-    private boolean tokenize = true;
-
-    private boolean allowPartialMatch;
-
-    private boolean highlight;
-
-    private List<String> aliases = new ArrayList<>();
-
-    public float getWeight() {
-        return weight;
+    public SearchDefaults {
+        aliases = aliases == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(aliases));
     }
 
-    public void setWeight(float weight) {
-        this.weight = weight;
-    }
-
-    public boolean isQueryByDefault() {
-        return queryByDefault;
-    }
-
-    public void setQueryByDefault(boolean queryByDefault) {
-        this.queryByDefault = queryByDefault;
-    }
-
-    public boolean isRequired() {
-        return required;
-    }
-
-    public void setRequired(boolean required) {
-        this.required = required;
-    }
-
-    public boolean isExact() {
-        return exact;
-    }
-
-    public void setExact(boolean exact) {
-        this.exact = exact;
-    }
-
-    public boolean isTokenize() {
-        return tokenize;
-    }
-
-    public void setTokenize(boolean tokenize) {
-        this.tokenize = tokenize;
-    }
-
-    public boolean isAllowPartialMatch() {
-        return allowPartialMatch;
-    }
-
-    public void setAllowPartialMatch(boolean allowPartialMatch) {
-        this.allowPartialMatch = allowPartialMatch;
-    }
-
-    public boolean isHighlight() {
-        return highlight;
-    }
-
-    public void setHighlight(boolean highlight) {
-        this.highlight = highlight;
-    }
-
-    public List<String> getAliases() {
-        return aliases;
-    }
-
-    public void setAliases(List<String> aliases) {
-        this.aliases = aliases == null ? new ArrayList<>() : new ArrayList<>(aliases);
-    }
-
-    public SearchDefaults copy() {
-        SearchDefaults copy = new SearchDefaults();
-        copy.weight = weight;
-        copy.queryByDefault = queryByDefault;
-        copy.required = required;
-        copy.exact = exact;
-        copy.tokenize = tokenize;
-        copy.allowPartialMatch = allowPartialMatch;
-        copy.highlight = highlight;
-        copy.aliases = new ArrayList<>(aliases);
-        return copy;
+    /** Reads a {@code search} block; omitted values take their defaults. */
+    @JsonCreator
+    static SearchDefaults fromJson(@JsonProperty("weight") Float weight,
+            @JsonProperty("queryByDefault") boolean queryByDefault, @JsonProperty("required") boolean required,
+            @JsonProperty("exact") boolean exact, @JsonProperty("tokenize") Boolean tokenize,
+            @JsonProperty("allowPartialMatch") boolean allowPartialMatch, @JsonProperty("highlight") boolean highlight,
+            @JsonProperty("aliases") List<String> aliases) {
+        return new SearchDefaults(weight == null ? 1f : weight, queryByDefault, required, exact,
+                tokenize == null || tokenize, allowPartialMatch, highlight, aliases);
     }
 }

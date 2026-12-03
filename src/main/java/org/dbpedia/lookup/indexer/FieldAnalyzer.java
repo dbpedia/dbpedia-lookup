@@ -34,11 +34,11 @@ public class FieldAnalyzer extends DelegatingAnalyzerWrapper {
     @Override
     protected Analyzer getWrappedAnalyzer(String fieldName) {
         LookupConfiguration snapshot = configuration.get();
-        FieldDefinition field = snapshot == null ? null : snapshot.getField(fieldName);
+        FieldDefinition field = snapshot == null ? null : snapshot.field(fieldName);
         if (field == null) {
             return standard;
         }
-        switch (field.getType()) {
+        switch (field.type()) {
             case Constants.CONFIG_FIELD_TYPE_STRING:
                 return string;
             case Constants.CONFIG_FIELD_TYPE_NGRAM:

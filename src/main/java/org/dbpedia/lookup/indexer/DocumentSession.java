@@ -191,8 +191,8 @@ final class DocumentSession implements Closeable {
             if (Constants.FIELD_DOCUMENT_ID.equals(name) || strip.contains(name)) {
                 continue;
             }
-            FieldDefinition definition = configuration.getField(name);
-            String type = definition == null ? Constants.CONFIG_FIELD_TYPE_TEXT : definition.getType();
+            FieldDefinition definition = configuration.field(name);
+            String type = definition == null ? Constants.CONFIG_FIELD_TYPE_TEXT : definition.type();
             String value = field.numericValue() != null ? field.numericValue().toString() : field.stringValue();
             if (value != null) {
                 Values.add(document, name, type, value);

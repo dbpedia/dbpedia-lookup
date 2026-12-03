@@ -36,12 +36,12 @@ public class FieldsServlet extends NamedEntriesServlet<FieldDefinition> {
 
     @Override
     protected Map<String, FieldDefinition> all(LookupConfiguration snapshot) {
-        return snapshot.getFieldMap();
+        return snapshot.fields();
     }
 
     @Override
     protected FieldDefinition one(LookupConfiguration snapshot, String name) {
-        return snapshot.getField(name);
+        return snapshot.field(name);
     }
 
     @Override

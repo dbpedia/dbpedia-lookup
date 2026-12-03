@@ -19,8 +19,7 @@ public class LookupSearcherTest {
 
     private static JSONObject searchWithIndexAt(File indexPath) throws Exception {
         try (LookupIndex index = new LookupIndex(indexPath.toPath(), 0, LookupConfiguration::empty)) {
-            SearchSettings settings = new SearchSettings();
-            settings.setFormat("JSON");
+            SearchSettings settings = SearchSettings.DEFAULT;
             LookupSearcher searcher = new LookupSearcher(index);
             return searcher.search(new QuerySettings(settings), new HashMap<LookupField, String>(), null);
         }

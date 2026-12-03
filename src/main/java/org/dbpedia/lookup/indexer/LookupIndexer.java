@@ -65,14 +65,14 @@ public class LookupIndexer {
         RunReport report = new RunReport();
         List<FieldDefinition> targets = new ArrayList<>();
         Set<String> strip = new LinkedHashSet<>();
-        for (FieldDefinition field : named ? select(configuration, fieldNames) : configuration.getFields()) {
+        for (FieldDefinition field : named ? select(configuration, fieldNames) : configuration.fieldList()) {
             targets.add(field);
             // Fields without queries are only emptied when named; fields with a query that
             // cannot be restricted keep their values in a run with values
-            boolean refilled = !field.getQueries().isEmpty()
-                    && (!restricted || field.getQueries().stream().allMatch(q -> Queries.hasPlaceholder(q.getQuery())));
+            boolean refilled = !field.queries().isEmpty()
+                    && (!restricted || field.queries().stream().allMatch(q -> Queries.hasPlaceholder(q.query())));
             if (named || refilled) {
-                strip.add(field.getName());
+                strip.add(field.name());
             }
         }
 
@@ -104,7 +104,7 @@ public class LookupIndexer {
             int before = index.getWriter().getDocStats().numDocs;
             index.getWriter().deleteAll();
             try (DocumentSession session = new DocumentSession(index.getWriter(), configuration, Set.of())) {
-                fill(configuration, configuration.getFields(), null, session, report);
+                fill(configuration, configuration.fieldList(), null, session, report);
                 session.flush();
                 report.getDocuments().set(session.getWritten(), Math.max(0, before - session.getWritten()));
                 warnInvalid(session, report);
@@ -152,13 +152,13 @@ public class LookupIndexer {
             DocumentSession session, RunReport report) {
         List<FieldDefinition> runnable = new ArrayList<>();
         for (FieldDefinition field : fields) {
-            if (!field.getQueries().isEmpty()) {
+            if (!field.queries().isEmpty()) {
                 runnable.add(field);
             }
         }
         if (runnable.isEmpty()) {
             for (FieldDefinition field : fields) {
-                report.addField(field.getName());
+                report.addField(field.name());
             }
             return;
         }
@@ -168,16 +168,16 @@ public class LookupIndexer {
         Map<String, String> openErrors = new HashMap<>();
         try {
             for (FieldDefinition field : fields) {
-                RunReport.FieldReport fieldReport = report.addField(field.getName());
-                List<FieldQuery> queries = field.getQueries();
+                RunReport.FieldReport fieldReport = report.addField(field.name());
+                List<FieldQuery> queries = field.queries();
                 for (int i = 0; i < queries.size(); i++) {
                     FieldQuery fieldQuery = queries.get(i);
                     String source = configuration.resolveSource(fieldQuery);
                     RunReport.QueryReport queryReport = fieldReport.addQuery(i, source);
-                    String query = fieldQuery.getQuery();
+                    String query = fieldQuery.query();
                     if (values != null && !Queries.hasPlaceholder(query)) {
                         queryReport.skip();
-                        report.addWarning(field.getName() + "[" + i + "]: skipped, the query has no "
+                        report.addWarning(field.name() + "[" + i + "]: skipped, the query has no "
                                 + Queries.PLACEHOLDER + " and cannot be restricted to the run's documents; "
                                 + "the field keeps its values in those documents");
                         continue;
@@ -210,7 +210,7 @@ public class LookupIndexer {
             return null;
         }
         try {
-            DataSourceConnection connection = DataSourceConnection.open(configuration.getDataSource(source));
+            DataSourceConnection connection = DataSourceConnection.open(configuration.dataSource(source));
             connections.put(source, connection);
             return connection;
         } catch (RuntimeException e) {
@@ -222,8 +222,8 @@ public class LookupIndexer {
 
     private void runQuery(DataSourceConnection connection, FieldDefinition field, int position, String query,
             DocumentSession session, RunReport.QueryReport report) {
-        String name = field.getName();
-        String type = field.getType();
+        String name = field.name();
+        String type = field.type();
         logger.info("Indexing " + name + "[" + position + "]");
         long start = System.currentTimeMillis();
         long[] bindings = { 0 };
@@ -278,12 +278,12 @@ public class LookupIndexer {
         }
         if (!values.isEmpty()) {
             for (String name : fields) {
-                FieldDefinition field = configuration.getField(name);
+                FieldDefinition field = configuration.field(name);
                 if (field == null) {
                     continue;
                 }
-                for (int i = 0; i < field.getQueries().size(); i++) {
-                    if (!Queries.hasPlaceholder(field.getQueries().get(i).getQuery())) {
+                for (int i = 0; i < field.queries().size(); i++) {
+                    if (!Queries.hasPlaceholder(field.queries().get(i).query())) {
                         result.addError(name + "[" + i + "]: the query has no " + Queries.PLACEHOLDER
                                 + ", so it cannot be restricted to values; run the field without values");
                     }
@@ -306,7 +306,7 @@ public class LookupIndexer {
     private static List<FieldDefinition> select(LookupConfiguration configuration, List<String> names) {
         List<FieldDefinition> fields = new ArrayList<>();
         for (String name : new LinkedHashSet<>(names)) {
-            fields.add(configuration.getField(name));
+            fields.add(configuration.field(name));
         }
         return fields;
     }

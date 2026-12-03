@@ -36,12 +36,12 @@ public class DataSourcesServlet extends NamedEntriesServlet<DataSource> {
 
     @Override
     protected Map<String, DataSource> all(LookupConfiguration snapshot) {
-        return snapshot.getDataSourceMap();
+        return snapshot.dataSources();
     }
 
     @Override
     protected DataSource one(LookupConfiguration snapshot, String name) {
-        return snapshot.getDataSource(name);
+        return snapshot.dataSource(name);
     }
 
     @Override

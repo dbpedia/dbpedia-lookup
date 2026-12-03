@@ -2,7 +2,6 @@ package org.dbpedia.lookup.config;
 
 import java.net.URI;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -49,7 +48,7 @@ public final class Validation {
 
     public static ValidationResult validateField(FieldDefinition field) {
         ValidationResult result = new ValidationResult();
-        String name = field.getName();
+        String name = field.name();
         String label = name == null || name.isEmpty() ? "field" : name;
 
         if (name == null || name.isEmpty()) {
@@ -60,25 +59,25 @@ public final class Validation {
             result.addError(label + ": name is reserved for the search parameter of the same name");
         }
 
-        if (field.getType() == null || !FIELD_TYPES.contains(field.getType())) {
-            result.addError(label + ": unknown type '" + field.getType() + "', use one of " + sorted(FIELD_TYPES));
+        if (field.type() == null || !FIELD_TYPES.contains(field.type())) {
+            result.addError(label + ": unknown type '" + field.type() + "', use one of " + sorted(FIELD_TYPES));
         }
 
-        SearchDefaults search = field.getSearch();
-        if (Float.isNaN(search.getWeight()) || Float.isInfinite(search.getWeight())) {
+        SearchDefaults search = field.search();
+        if (Float.isNaN(search.weight()) || Float.isInfinite(search.weight())) {
             result.addError(label + ": search.weight must be a finite number");
         }
-        for (String alias : search.getAliases()) {
+        for (String alias : search.aliases()) {
             if (alias == null || !NAME.matcher(alias).matches() || RESERVED_NAMES.contains(alias)) {
                 result.addError(label + ": invalid alias '" + alias + "'");
             }
         }
 
-        if (Constants.FIELD_DOCUMENT_ID.equals(name) && !field.getQueries().isEmpty()) {
+        if (Constants.FIELD_DOCUMENT_ID.equals(name) && !field.queries().isEmpty()) {
             result.addError(label + ": the field 'id' holds the document URI and is filled by Lookup, it cannot have queries");
         }
 
-        List<FieldQuery> queries = field.getQueries();
+        List<FieldQuery> queries = field.queries();
         for (int i = 0; i < queries.size(); i++) {
             FieldQuery query = queries.get(i);
             String position = label + "[" + i + "]";
@@ -86,10 +85,10 @@ public final class Validation {
                 result.addError(position + ": query is empty");
                 continue;
             }
-            if (query.getSource() != null && !NAME.matcher(query.getSource()).matches()) {
-                result.addError(position + ": invalid source name '" + query.getSource() + "'");
+            if (query.source() != null && !NAME.matcher(query.source()).matches()) {
+                result.addError(position + ": invalid source name '" + query.source() + "'");
             }
-            validateQuery(position, query.getQuery(), result);
+            validateQuery(position, query.query(), result);
         }
         return result;
     }
@@ -109,19 +108,19 @@ public final class Validation {
      */
     public static ValidationResult validateReferences(LookupConfiguration configuration) {
         ValidationResult result = new ValidationResult();
-        Map<String, DataSource> sources = configuration.getDataSourceMap();
-        for (FieldDefinition field : configuration.getFields()) {
-            List<FieldQuery> queries = field.getQueries();
+        Map<String, DataSource> sources = configuration.dataSources();
+        for (FieldDefinition field : configuration.fieldList()) {
+            List<FieldQuery> queries = field.queries();
             for (int i = 0; i < queries.size(); i++) {
                 FieldQuery query = queries.get(i);
                 if (query == null) {
                     continue;
                 }
-                String position = field.getName() + "[" + i + "]";
-                if (query.getSource() != null && !sources.containsKey(query.getSource())) {
-                    result.addError(position + ": unknown data source '" + query.getSource() + "', define it with PUT /api/config/dataSources/"
-                            + query.getSource() + " or use one of " + sources.keySet());
-                } else if (query.getSource() == null && sources.size() > 1) {
+                String position = field.name() + "[" + i + "]";
+                if (query.source() != null && !sources.containsKey(query.source())) {
+                    result.addError(position + ": unknown data source '" + query.source() + "', define it with PUT /api/config/dataSources/"
+                            + query.source() + " or use one of " + sources.keySet());
+                } else if (query.source() == null && sources.size() > 1) {
                     result.addError(position + ": there are several data sources " + sources.keySet()
                             + ", name the one this query runs against with source");
                 }
@@ -176,7 +175,7 @@ public final class Validation {
             result.addError("dataSources." + name + ": the definition is empty");
             return result;
         }
-        String mode = dataSource.getMode();
+        String mode = dataSource.mode();
 
         if (mode == null || !MODES.contains(mode)) {
             result.addError(prefix + "mode: unknown mode '" + mode + "', use one of " + sorted(MODES));
@@ -185,15 +184,15 @@ public final class Validation {
 
         switch (mode) {
             case DataSource.MODE_SPARQL:
-                if (!isHttpUrl(dataSource.getSparqlEndpoint())) {
+                if (!isHttpUrl(dataSource.sparqlEndpoint())) {
                     result.addError(prefix + "sparqlEndpoint: mode sparql needs an http or https URL");
                 }
                 break;
             case DataSource.MODE_TDB:
-                requirePath(dataSource.getTdbPath(), prefix + "tdbPath", mode, result);
+                requirePath(dataSource.tdbPath(), prefix + "tdbPath", mode, result);
                 break;
             case DataSource.MODE_TDB_BUILD:
-                requirePath(dataSource.getTdbPath(), prefix + "tdbPath", mode, result);
+                requirePath(dataSource.tdbPath(), prefix + "tdbPath", mode, result);
                 requireFiles(dataSource, prefix, mode, result);
                 break;
             case DataSource.MODE_MEMORY:
@@ -212,12 +211,12 @@ public final class Validation {
     }
 
     private static void requireFiles(DataSource dataSource, String prefix, String mode, ValidationResult result) {
-        boolean hasData = dataSource.getDataPath() != null && !dataSource.getDataPath().isBlank();
-        boolean hasCollection = dataSource.getCollectionUri() != null && !dataSource.getCollectionUri().isBlank();
+        boolean hasData = dataSource.dataPath() != null && !dataSource.dataPath().isBlank();
+        boolean hasCollection = dataSource.collectionUri() != null && !dataSource.collectionUri().isBlank();
         if (!hasData && !hasCollection) {
             result.addError(prefix + "dataPath: mode " + mode + " needs dataPath or collectionUri");
         }
-        if (hasCollection && !isHttpUrl(dataSource.getCollectionUri())) {
+        if (hasCollection && !isHttpUrl(dataSource.collectionUri())) {
             result.addError(prefix + "collectionUri: must be an http or https URL");
         }
     }
@@ -234,30 +233,26 @@ public final class Validation {
         }
     }
 
-    /** Validates the search settings and normalizes the format to upper case. */
     public static ValidationResult validateSearch(SearchSettings search) {
         ValidationResult result = new ValidationResult();
-        String format = search.getFormat() == null ? null : search.getFormat().toUpperCase(Locale.ROOT);
-        if (format == null || !FORMATS.contains(format)) {
-            result.addError("search.format: unknown format '" + search.getFormat() + "', use one of " + sorted(FORMATS));
-        } else {
-            search.setFormat(format);
+        if (search.format() == null || !FORMATS.contains(search.format())) {
+            result.addError("search.format: unknown format '" + search.format() + "', use one of " + sorted(FORMATS));
         }
-        if (search.getFuzzyEditDistance() < 0 || search.getFuzzyEditDistance() > 2) {
+        if (search.fuzzyEditDistance() < 0 || search.fuzzyEditDistance() > 2) {
             result.addError("search.fuzzyEditDistance: must be 0, 1 or 2");
         }
-        if (search.getFuzzyPrefixLength() < 0) {
+        if (search.fuzzyPrefixLength() < 0) {
             result.addError("search.fuzzyPrefixLength: must not be negative");
         }
-        if (search.getMaxResults() < 0) {
+        if (search.maxResults() < 0) {
             result.addError("search.maxResults: must not be negative");
         }
-        if (search.getMaxResultsCap() < 0) {
+        if (search.maxResultsCap() < 0) {
             result.addError("search.maxResultsCap: must not be negative");
         }
-        if (search.getBoostFormula() != null) {
+        if (search.boostFormula() != null) {
             try {
-                JavascriptCompiler.compile(search.getBoostFormula());
+                JavascriptCompiler.compile(search.boostFormula());
             } catch (Exception e) {
                 result.addError("search.boostFormula: does not parse: " + e.getMessage());
             }
@@ -266,20 +261,18 @@ public final class Validation {
     }
 
     /**
-     * Validates a whole document: data sources, search settings, every field, and that every
+     * Validates a whole configuration: data sources, search settings, every field, and that every
      * query finds its data source. Names are unique because they are keys.
      */
-    public static ValidationResult validateDocument(ConfigurationDocument document) {
+    public static ValidationResult validateConfiguration(LookupConfiguration configuration) {
         ValidationResult result = new ValidationResult();
-        for (Map.Entry<String, DataSource> entry : document.getDataSources().entrySet()) {
-            result.merge(validateDataSource(entry.getKey(), entry.getValue()));
-        }
-        result.merge(validateSearch(document.getSearch()));
-        for (FieldDefinition field : document.getFields().values()) {
+        configuration.dataSources().forEach((name, source) -> result.merge(validateDataSource(name, source)));
+        result.merge(validateSearch(configuration.search()));
+        for (FieldDefinition field : configuration.fieldList()) {
             result.merge(validateField(field));
         }
         if (result.isValid()) {
-            result.merge(validateReferences(LookupConfiguration.fromDocument(document)));
+            result.merge(validateReferences(configuration));
         }
         return result;
     }

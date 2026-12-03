@@ -15,7 +15,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonPropertyOrder({ "mode", "sparqlEndpoint", "tdbPath", "dataPath", "collectionUri" })
-public class DataSource {
+public record DataSource(String mode, String sparqlEndpoint, String tdbPath, String dataPath, String collectionUri) {
 
     public static final String MODE_SPARQL = "sparql";
 
@@ -25,63 +25,11 @@ public class DataSource {
 
     public static final String MODE_MEMORY = "memory";
 
-    private String mode;
-
-    private String sparqlEndpoint;
-
-    private String tdbPath;
-
-    private String dataPath;
-
-    private String collectionUri;
-
-    public String getMode() {
-        return mode;
+    public static DataSource sparql(String endpoint) {
+        return new DataSource(MODE_SPARQL, endpoint, null, null, null);
     }
 
-    public void setMode(String mode) {
-        this.mode = mode;
-    }
-
-    public String getSparqlEndpoint() {
-        return sparqlEndpoint;
-    }
-
-    public void setSparqlEndpoint(String sparqlEndpoint) {
-        this.sparqlEndpoint = sparqlEndpoint;
-    }
-
-    public String getTdbPath() {
-        return tdbPath;
-    }
-
-    public void setTdbPath(String tdbPath) {
-        this.tdbPath = tdbPath;
-    }
-
-    public String getDataPath() {
-        return dataPath;
-    }
-
-    public void setDataPath(String dataPath) {
-        this.dataPath = dataPath;
-    }
-
-    public String getCollectionUri() {
-        return collectionUri;
-    }
-
-    public void setCollectionUri(String collectionUri) {
-        this.collectionUri = collectionUri;
-    }
-
-    public DataSource copy() {
-        DataSource copy = new DataSource();
-        copy.mode = mode;
-        copy.sparqlEndpoint = sparqlEndpoint;
-        copy.tdbPath = tdbPath;
-        copy.dataPath = dataPath;
-        copy.collectionUri = collectionUri;
-        return copy;
+    public static DataSource memory(String dataPath) {
+        return new DataSource(MODE_MEMORY, null, null, dataPath, null);
     }
 }
