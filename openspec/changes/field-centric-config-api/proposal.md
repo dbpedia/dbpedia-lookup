@@ -1,0 +1,44 @@
+# Proposal
+
+## Why
+
+Lookup is configured through two documents that only meet through field names. The search config (`LookupConfig`, read once at startup via `-c`) holds weights, search flags and boosts, but also each field's `type` and indexer settings. The indexer config (`IndexConfig`, sent with every `POST /api/index/run`) holds the field names, their SPARQL queries, the data source and optionally a `type` again. Nothing checks that the two agree. A misspelled field name leaves a field in the index that is never searched. A `type` that differs between the two makes the indexer store values one way while the searcher queries them another way, and search quietly returns wrong results. On top of that the search servlet loads its own second copy of the config, and `populateFieldsFromIndex()` mutates the copy shared by indexer and searcher on every refresh.
+
+Name, type, search behaviour and the queries that fill a field belong together. Ad-hoc indexer configs per run are not a use case; the goal is a consistent index. And Lookup should be configurable at runtime over HTTP, so it can run from the image alone, without a mounted config file.
+
+## What Changes
+
+- **Field-centric model.** A field is one definition with `name`, `type`, `search` (the default search behaviour, still overridable per request) and `queries` (a list of SPARQL `SELECT` queries that fill the field). Each query returns key and value by position: the first projected variable is the document URI, the second the value. Variable names are free; `documentVariable` is gone.
+- **Field API, plain CRUD.** `POST /api/fields` creates a field, `GET /api/fields` and `GET /api/fields/{name}` read, `PUT /api/fields/{name}` updates one field, `DELETE /api/fields/{name}` deletes it. There is no bulk replace of the field set. Invalid definitions are rejected with 400 and the previous state stays active. Reads return an `ETag`.
+- **Settings API.** Everything without a field, in two blocks: `dataSource` (SPARQL endpoint, TDB2, files or collection) and `search` (boosts, fuzzy parameters, `maxResults`, `maxResultsCap`, `minScore`, `format`, `boostFormula`). `GET /api/settings` reads both; `GET` / `PUT /api/settings/dataSource` and `/api/settings/search` read and replace one block. The data source is configuration, not part of an index request.
+- **A configuration change only changes the configuration.** Lookup does not index, mark or report anything when fields or settings change. Search settings apply from the next search request; `type` and `queries` apply to every index run after the change.
+- **BREAKING: Index runs use the field definitions.** `POST /api/index/run` takes `values` (document URIs) and optionally `fields` (field names). It runs the queries of the named fields, or of all fields, restricted to `values` through `#VALUES#`. A field name that does not exist is a 400 and nothing is indexed. Reindexing replaces: without `fields` each document in `values` is removed and rebuilt; with `fields` only those fields are replaced in those documents. The multipart field `config` is removed.
+- `POST /api/index/delete` (remove documents by `values`) and `POST /api/index/clear` stay. New: `POST /api/index/rebuild` rebuilds the whole index from the field definitions.
+- **Run report.** Index runs log and return, per field and query, the number of bindings, the duration and any error. A failing query does not stop the others; the run reports a partial failure.
+- **Persistence.** Fields and settings are stored with the index, in the Lucene commit data, so index and definitions always belong to the same commit and survive a restart.
+- **BREAKING: Startup.** `-c` is no longer required. Without arguments Lookup starts on port 8082 with the index at `./index` and the stored fields, or an empty field set. `-c <file>` now takes a config in the new format (`dataSource`, `search`, `fields`), applied when the index holds no stored configuration. A 1.x config (recognized by `lookupFields`) is still read and translated, with a deprecation warning. The Docker default command drops `-c /resources/config.yml`.
+- **OpenAPI description.** Lookup serves an OpenAPI 3.1 document of its whole HTTP API at `/api/openapi.json` and `/api/openapi.yaml`, with a discoverable entry point `GET /api` and a `Link: rel="service-desc"` header on every API response. It is written for AI agents as much as for people: verb-first `operationId`s, descriptions that state side effects, and a validated example for every request and response.
+- **Removed:** the second config load in `LookupSearcherServlet`, `populateFieldsFromIndex()`, and the field `type` in index runs. Only defined fields are searchable.
+- Release as **1.2.0** after merging `dev` into `main`.
+
+## Capabilities
+
+### New Capabilities
+
+- `field-configuration`: field definitions (name, type, search defaults, queries), their validation, the `/api/fields` endpoints, and how they drive search.
+- `settings-configuration`: data source and global search settings, the `/api/settings` endpoints.
+- `indexing`: index runs over the field definitions: reindexing and removing single documents by `values`, restricting runs to fields, full rebuild, clear, and the run report.
+- `api-description`: the served OpenAPI document, the `/api` entry point, and the rules that keep the document complete and usable for agents.
+- `server-startup`: starting without a config, persistence of fields and settings with the index, the initial config file, and reading the old config format.
+
+### Modified Capabilities
+
+None. The project has no specs yet.
+
+## Impact
+
+- **Code:** `Main`, `LookupSearcherServlet`, `LookupIndexerServlet`, `LookupSearcher`, `LookupIndexer`, `LuceneIndexWriter`, `QuerySettings`; `LookupConfig`, `LookupField`, `IndexConfig`, `IndexField` are replaced by the new model or kept only to read the old format. New servlets for `/api/fields`, `/api/settings`, `/api` and the OpenAPI document; a hand-written `src/main/resources/openapi.yaml`.
+- **HTTP API:** new endpoints; `POST /api/index/run` changes its parameters (breaking). `/api/search` keeps its parameters and per-request overrides.
+- **Operations:** the config mount is no longer needed; the index volume now also holds the configuration. All write endpoints remain unauthenticated and must not be publicly reachable.
+- **Docs:** `README.md`, `doc/server.md`, `doc/indexing.md`, `examples/`, release notes with a migration guide.
+- **Dependencies:** none new at runtime. Jena's `QueryFactory` (already a dependency) parses and validates queries. Test scope only: an OpenAPI parser and a JSON Schema validator to check the document, its examples and actual responses.

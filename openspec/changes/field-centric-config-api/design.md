@@ -1,0 +1,143 @@
+# Design
+
+## Context
+
+See proposal.md (Why) for the problem. The current code that this design has to replace or keep:
+
+- `Main` loads `LookupConfig` from `-c`, builds one `IndexWriter` with a `PerFieldAnalyzerWrapper` derived from the config's field types, and hands the same `LookupConfig` object to `LookupIndexer`/`LuceneIndexWriter` and to `LookupSearcher`. Both are put into the servlet context (`INDEXER`, `SEARCHER`).
+- `LookupSearcherServlet.init()` loads the config a second time from the `configpath` init parameter. `QuerySettings` and the per-request field list (`createQueryMap`) come from this copy. `LookupSearcher.refresh()` calls `populateFieldsFromIndex()`, which writes fields found in the index into the other copy.
+- `LookupIndexer.run(IndexConfig, values)` replaces `#VALUES#` with `VALUES ?<documentVariable> { ... }`, runs each `IndexField` query according to `indexMode`, and passes the `ResultSet` to `LuceneIndexWriter.indexResult`, which reads the bindings by the names `documentVariable` and `fieldName`.
+- `LuceneIndexWriter` keeps an unbounded document cache between commits and loads existing documents from the last committed state (`DirectoryReader.open(directory)`, not an NRT reader). Loaded documents lose their field types, so typed fields (numeric, time, geo, stored_sorted) are rebuilt from stored values using the config's field types. `indexField` only adds values and skips values that are already present.
+- Index requests are not serialized; nothing stops two runs from writing at once.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One in-memory source of truth for fields and settings, shared by search servlet, searcher and indexer, replaced atomically.
+- Persistence of that configuration inside the index directory, without a second file that could get out of step.
+- Index runs that replace document and field values, so the index reflects the data after a run.
+- Keep the Lucene index format, the search response format and all per-request search parameters.
+
+**Non-Goals:**
+
+- Authentication for write endpoints. They stay unauthenticated, as today; documented as "must not be publicly reachable". A token can follow in its own change.
+- Background or automatic reindexing after configuration changes (see specs: a change only changes the configuration).
+- Multiple indexes or data sources per Lookup instance.
+- Changing the scoring itself (query construction in `LookupSearcher.search` stays as it is, apart from where field definitions come from).
+
+## Decisions
+
+### 1. Immutable configuration snapshot behind an atomic reference
+
+A new `LookupConfiguration` (fields + settings) is immutable after validation. A `ConfigurationStore` holds the current one in an `AtomicReference` and is put into the servlet context instead of the `configpath` init parameter. A search request reads the reference once and uses that snapshot for `QuerySettings` and the field list. An index operation reads it once at its start.
+
+Alternatives: a read/write lock around a mutable config (blocks searches during writes, easy to get wrong), or reloading per request (that is today's problem). The snapshot makes the "never a mix" scenarios hold without locking searches.
+
+### 2. Field model and validation
+
+New classes `FieldDefinition` (`name`, `type`, `search`, `queries`) and `SearchDefaults`. `LookupField` stays as the per-request working copy used by `LookupSearcher` (built from a `FieldDefinition` and then overridden by request parameters, as `createQueryMap` does today), so the scoring code is untouched.
+
+Query validation uses Jena's `QueryFactory.create`. `#VALUES#` is a SPARQL comment, so the query parses with the placeholder in place. Checks: `isSelectType()`, not `isQueryResultStar()`, `getProjectVars().size() == 2`. The name of the first projected variable is stored with the parsed query and used to build the `VALUES` clause; the placeholder is replaced textually, as today.
+
+Validation collects all errors of a request and returns them in one 400 body (`{"errors": [...], "warnings": [...]}`), each naming the field and, where relevant, the query position (`label[1]`).
+
+### 3. ETag over a canonical form
+
+The `ETag` is the hex SHA-256 of the configuration serialized as JSON with sorted keys and all defaults filled in (Jackson `ORDER_MAP_ENTRIES_BY_KEYS`, `SORT_PROPERTIES_ALPHABETICALLY`). Filling defaults first means an omitted value and an explicit default give the same `ETag`. Fields are sorted by name for the field-set `ETag`; query lists keep their order, because positions are part of the report.
+
+### 4. Persistence in the Lucene commit data
+
+The canonical JSON of fields and settings is stored in the commit user data (`IndexWriter.setLiveCommitData`, key `lookup.configuration`, with a format version). At startup Lookup reads it with `SegmentInfos.readLatestCommit(directory).getUserData()` if the directory holds a commit.
+
+When a configuration change arrives:
+
+- it becomes active in memory immediately;
+- if no index operation is running, Lookup sets the commit data and commits right away (Lucene commits even with no document changes when the commit data changes);
+- if an index operation is running, Lookup only sets the live commit data; the operation's final commit persists it. This avoids an HTTP request waiting for a run that may take hours, and avoids a commit in the middle of a run that would make half of it durable.
+
+`deleteAll()` (clear, rebuild) keeps the live commit data, so clearing never loses the configuration.
+
+Alternative: a sidecar file such as `index/lookup-config.json`. Simpler to read by hand, but written separately from the index, so a crash or a copied index directory can leave them out of step. Rejected for that reason.
+
+### 5. One analyzer that follows the snapshot
+
+The `IndexWriter` is created once, so its analyzer cannot be rebuilt. Instead of a `PerFieldAnalyzerWrapper` built at startup, Lookup uses a `DelegatingAnalyzerWrapper` whose `getWrappedAnalyzer(fieldName)` looks up the field's type in the current snapshot (`string` → `StringPhraseAnalyzer`, `ngram` → `NGramAnalyzer`, `uri` → `UriAnalyzer`, otherwise `StandardAnalyzer`). Analyzer instances are created once and reused. The `PER_FIELD_REUSE_STRATEGY` keeps token stream reuse correct per field.
+
+Because an index operation pins its snapshot (decision 1) but the analyzer reads the current one, the analyzer takes its snapshot from a thread-local that the running operation sets, and falls back to the current snapshot otherwise.
+
+### 6. Positional bindings
+
+`indexResult` reads `ResultSet.getResultVars()` and takes position 0 as the document and position 1 as the value, instead of looking bindings up by `documentVariable` and `fieldName`. The field the values belong to is the `FieldDefinition` being run, and its type decides how values are stored (no more fallback chain between two configs).
+
+### 7. Replace semantics: strip, then fill
+
+Every run prepares its target documents before any query runs:
+
+- **With `values`:** for each URI, load the document from the index (if any), remove the fields that this run will refill, and put it into the document cache. Without `fields` that is every field whose queries will run; with `fields` only the named ones. Fields that are skipped because a query lacks `#VALUES#` are not removed, so their values survive.
+- **Without `values`, with `fields`:** iterate over all live documents, remove the named fields and write them back (`updateDocument`) before running the queries. The writer reads existing documents from the last commit, so this pass commits before the fill starts.
+- **Rebuild, or no `values` and no `fields`:** `deleteAll()`, then run all queries unrestricted.
+
+Then the queries run and add values as today. Before the final commit, documents that hold nothing but their id are deleted instead of written, so a resource that no query returns disappears. The restoring of typed fields when loading a document now uses the field definitions.
+
+Alternative: delete the documents and rebuild them from scratch. Simpler, but loses fields whose queries cannot be restricted, and makes runs with `fields` impossible.
+
+### 8. One index operation at a time
+
+A single fair `ReentrantLock` around run, delete, clear and rebuild. Later requests wait. After each operation the writer commits, the searcher refreshes, and the lock is released, so the next search sees the result. A per-query failure is caught, recorded in the report, and the run continues with the next query.
+
+Alternative: reject concurrent requests with 409. Waiting matches what clients do today (fire runs for several resources in a row) without making them retry.
+
+### 9. HTTP surface
+
+- New `FieldsServlet` on `/api/fields/*` (plain CRUD: `POST` on the collection creates, `GET`, `PUT` and `DELETE` on `/{name}`; no bulk replace, so every write touches exactly one field and validation errors always refer to one definition) and `SettingsServlet` on `/api/settings/*` (`GET` for both blocks, `GET` and `PUT` per block). Bodies are read with Jackson's YAML mapper, which also reads JSON; responses are JSON.
+- `LookupIndexerServlet` keeps `/api/index/run`, `/delete`, `/clear` and gains `/rebuild`. Responses are the JSON run report. HTTP status: 200 for successful and partially failed runs (`"status": "success" | "partial"`), 400 for validation errors, 409 when no data source is set.
+- CORS allows `GET,POST,PUT,DELETE,HEAD`.
+- `/api/search/refresh` stays.
+
+### 10. Startup and the old format
+
+`Main` parses `-p`, `--index` (default `./index`), `--max-buffered-docs`, `--log-interval`, `--format-template` and `-c`. Order at startup: open the index directory, read stored configuration; if none, apply the `-c` file; if neither, start with no fields and default settings. The `-c` file has the top-level keys `dataSource`, `search`, `fields`, in the same formats as the API. If it has `lookupFields` instead, it is a 1.x config and is translated.
+
+The 1.x translation maps `lookupFields` to fields without queries (copying every value, including weight 0 when omitted), the search values to the `search` block, and `indexPath`, `maxBufferedDocs`, `logInterval`, `formatTemplate` to the startup options; explicit CLI options win. `indexMode` names map as `INDEX_SPARQL_ENDPOINT` → `sparql`, `INDEX_ON_DISK` → `tdb`, `BUILD_AND_INDEX_ON_DISK` → `tdb_build`, `INDEX_IN_MEMORY` → `memory`; a 1.x search config has no data source, so the settings start without one.
+
+The Dockerfile's default command becomes `java -jar /opt/app/lookup.jar --index /index`. An existing deployment that overrides the command with `-c /resources/config.yml` keeps working.
+
+### 11. OpenAPI document: hand-written, checked by tests
+
+The document is a hand-written `src/main/resources/openapi.yaml`, the single source. At startup Lookup loads it, sets `info.version` from the jar manifest, and serves it as YAML and, converted with Jackson, as JSON. A small `ApiServlet` serves `/api`, `/api/openapi.json` and `/api/openapi.yaml`; a filter on `/api/*` adds the `Link: </api/openapi.json>; rel="service-desc"` header (RFC 8631).
+
+Alternative: generating the document from code annotations (swagger-core). Lookup uses plain servlets without JAX-RS, so annotations would describe little without rewriting the servlets, and generated descriptions tend to be thin, which is the opposite of what agents need. Rejected.
+
+A hand-written document can drift from the code, so tests guard it:
+
+- validate the document with an OpenAPI 3.1 parser;
+- compare the routes and methods registered in `Main` with the document's paths and methods, both directions;
+- validate every example against its schema;
+- in the servlet tests, validate actual responses (status, body) against the documented schema for that operation and status, so an undocumented status or a changed body fails the build.
+
+Per-field search parameters (`<field>Weight` etc.) cannot be expressed as OpenAPI parameters, because their names depend on the configured fields. They are explained in the search operation's description with a concrete example and a pointer to `listFields`, and the fixed parameters are documented as normal query parameters.
+
+### 12. What is removed
+
+The `configpath` init parameter and the second load in `LookupSearcherServlet`, `populateFieldsFromIndex()` and `createLookupField()`, the `config` multipart field, `IndexConfig`/`IndexField` as an API format, and the dead code in `LuceneIndexWriter` (commented constructors, `purge`). `LookupConfig` stays only as the reader for the 1.x format.
+
+## Risks / Trade-offs
+
+- [A configuration change during a long run is only persisted at the run's end; a crash in between loses it] → The change is still active until the crash, clients compare the `ETag` after a restart, and the run report and logs say when the configuration was persisted.
+- [Refilling one field in all documents rewrites every document twice (strip, then fill)] → Acceptable for the expected index sizes; `rebuild` remains the faster path for whole-index changes and the docs say so.
+- [Fields deleted from the configuration keep their stored values, which still appear in results until reindexed] → Intended by the specs; documented, and `rebuild` cleans up.
+- [The document cache is unbounded during a run, as today; strip-then-fill with many `values` loads all of them first] → No worse than today for runs with `values`; runs without `values` go through the batched rewrite pass.
+- [Dropping `populateFieldsFromIndex()` changes behaviour for anyone who started with `config-nofields.yml` and relied on fields appearing automatically] → Per the reading of today's code, those fields were not searchable anyway; the release notes call out the change and show how to define fields.
+- [Unauthenticated write endpoints now also change search behaviour] → Same exposure class as the existing `/api/index/*`; documented, and a token is the obvious follow-up.
+
+## Migration Plan
+
+1. Release 1.2.0 (image `ghcr.io/dbpedia/lookup:1.2.0`, jar asset).
+2. Existing deployments with `-c` keep starting; the search behaviour from the file is active, and the log warns about the old format. Indexing with the old `config` field stops working and returns 400.
+3. To migrate: write the fields with their `queries` (each former indexer config query becomes an entry in the `queries` list of its field), then either write them into a new-format `-c` file on an empty index, or create them with `POST /api/fields` and set the data source with `PUT /api/settings/dataSource`; then `POST /api/index/rebuild`. The config mount can be dropped once the configuration is stored in the index.
+4. Rollback: run 1.1.0 again with its config file. The Lucene index format is unchanged; 1.x ignores the commit data.
+
+## Open Questions
+
+- HTTP status for a partially failed run: 200 with `"status": "partial"` as decided above, or a 5xx so naive clients notice. Can be changed later without touching the specs.

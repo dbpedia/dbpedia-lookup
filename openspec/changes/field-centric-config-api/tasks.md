@@ -1,0 +1,73 @@
+# Tasks
+
+All tests are JUnit 4 in `src/test/java` and run with `docker buildx build --target build --progress=plain .`. Write each test before the code it covers.
+
+## 0. Preparation
+
+- [ ] 0.1 Merge `main` into `dev` (or fast-forward `dev`) and verify `git log main..dev` and `git log dev..main` show no missing release commits
+- [ ] 0.2 Write a test that starts a searcher on an index with fields that are not in the config (as with `examples/config-nofields.yml`) and searches one of them; record whether the field is found, to confirm or refute the `populateFieldsFromIndex()` finding in design.md (Context), and verify the test runs in the Docker build
+
+## 1. Configuration model
+
+- [ ] 1.1 Add `FieldDefinition` and `SearchDefaults` with the defaults from the field-configuration spec (tokenize `true`, weight `1`, other flags `false`) and verify a test that reads a field from YAML and from JSON gets the same object
+- [ ] 1.2 Add `Settings` with the blocks `dataSource` and `search`, data source (`sparql`, `tdb`, `tdb_build`, `memory`) and global search settings, defaults as in the settings-configuration spec, and verify tests for each mode's required values and for the defaults
+- [ ] 1.3 Add query validation with Jena `QueryFactory` (SELECT only, no `*`, exactly two projected variables, parse errors, missing `#VALUES#` as warning) that collects all errors with field name and query position, and verify one test per spec scenario under "Queries return key and value by position" and "Restricting queries to documents"
+- [ ] 1.4 Add validation of the field set (known types, unique names) and settings (format, boost formula, data source) returning `{"errors": [...], "warnings": [...]}`, and verify tests for unknown type, duplicate names, unknown format and invalid boost formula
+- [ ] 1.5 Add canonical JSON serialization and SHA-256 `ETag` for fields and settings, and verify tests that an omitted default and an explicit default give the same `ETag` and that the collection `ETag` does not depend on creation order
+- [ ] 1.6 Add `ConfigurationStore` holding an immutable `LookupConfiguration` in an `AtomicReference`, and verify a test that a snapshot taken before a replace stays unchanged after it
+
+## 2. Search on the new model
+
+- [ ] 2.1 Change `LookupSearcherServlet` to take `QuerySettings` and the field list from one snapshot per request (no `configpath`, no second load) and build per-request `LookupField` copies from `FieldDefinition`, and verify tests that per-request overrides (`labelWeight`, `labelExact`, aliases, `maxResults` with `maxResultsCap`) behave as before
+- [ ] 2.2 Remove `populateFieldsFromIndex()` and `createLookupField()` from `LookupSearcher`, and verify a test that a field present in the index but not defined is not searched
+- [ ] 2.3 Verify with a concurrency test that searches running while a field is updated all succeed and each uses either the old or the new definitions
+- [ ] 2.4 Move `formatTemplate` to the startup option `--format-template` and verify a test that an XML search result is transformed with the given template
+
+- [ ] 2.5 Add `src/main/resources/openapi.yaml` (OpenAPI 3.1) with shared schemas (field, search defaults, settings blocks, run report, error body), serve it at `/api/openapi.json` and `/api/openapi.yaml` with `info.version` from the manifest, add `GET /api` and the `Link: rel="service-desc"` filter on `/api/*`; verify tests for "JSON and YAML", "Version matches", "Valid document", "Entry point" and "Link header"
+- [ ] 2.6 Add the test harness that keeps the document honest: route coverage in both directions, every example valid against its schema, unique verb-first `operationId`s, and a helper that validates servlet responses against the documented schema; verify the tests fail when a route or example is removed from the document
+- [ ] 2.7 Document `search` and `refresh` in `openapi.yaml` (fixed parameters, per-field parameters explained with the example from the api-description spec, examples for each format and for 400), validate search responses in the servlet tests with the helper from 2.6, and verify the coverage and example tests pass
+
+## 3. Field and settings API
+
+- [ ] 3.1 Add `FieldsServlet` on `/api/fields/*` with `POST` on the collection (201 with `Location`, 409 if it exists, 400 without name), `GET` (all, one, 404), `PUT /{name}` (200, 404, 400 on rename or invalid), `DELETE /{name}` (204, 404), YAML or JSON bodies, `ETag` on reads, and verify one servlet test per scenario in the field-configuration spec's reading, creating, updating and deleting requirements
+- [ ] 3.2 Add `SettingsServlet` with `GET /api/settings` and `GET`/`PUT` on `/api/settings/dataSource` and `/api/settings/search`, ignoring `indexPath` with a warning, and verify servlet tests for each scenario in the settings-configuration spec's reading and updating requirements
+- [ ] 3.3 Verify with a test that a weight change via `PUT /api/fields/label` applies to the next search, and that changing `queries` leaves the indexed values unchanged
+- [ ] 3.4 Allow `PUT` and `DELETE` in the CORS filter and verify a preflight request for `PUT /api/fields/label` is answered with those methods
+- [ ] 3.5 Document the field and settings operations in `openapi.yaml` (`listFields`, `getField`, `createField`, `updateField`, `deleteField`, `getSettings`, `getDataSource`, `updateDataSource`, `getSearchSettings`, `updateSearchSettings`) with side effects stated and examples for every status, validate the servlet responses with the helper, and verify the coverage and example tests pass
+- [ ] 3.6 Document the field model and the `/api/fields` and `/api/settings` endpoints in `doc/server.md`, with the note that write endpoints are unauthenticated and must not be publicly reachable, and verify the documented examples run against a local container
+
+## 4. Indexing on the field definitions
+
+- [ ] 4.1 Change `LuceneIndexWriter.indexResult` to read bindings by position (`getResultVars()`) and store values by the running field's type, and verify a test with free variable names indexes document and value correctly
+- [ ] 4.2 Replace the startup `PerFieldAnalyzerWrapper` with a `DelegatingAnalyzerWrapper` that resolves the field type from the operation's snapshot, and verify a test that a field changed from `text` to `string` is analyzed as one term in the next run
+- [ ] 4.3 Rewrite `LookupIndexer.run` to take the snapshot, `values` and `fields` instead of an `IndexConfig`, build the `VALUES` clause from the first projected variable, reject unknown fields and named fields without `#VALUES#` with 400, skip unnamed ones with a warning, and fail with 409 without a data source; verify one test per scenario in the indexing spec's run, unknown-field and cannot-be-restricted requirements
+- [ ] 4.4 Implement strip-then-fill for runs with `values` (remove refilled fields, keep skipped ones, delete documents left with only their id) and verify tests "Removed value disappears", "Document without results disappears", "Only named fields are replaced" and "Unnamed field without placeholder"
+- [ ] 4.5 Implement runs without `values`: with `fields` a rewrite pass over all documents followed by the fill, without `fields` a rebuild; add `POST /api/index/rebuild`; verify tests "Refill one field everywhere" and "Rebuild after a type change"
+- [ ] 4.6 Use the field definitions when restoring typed fields of loaded documents, and verify a test that a numeric field keeps range search working after its document is partially reindexed
+- [ ] 4.7 Add the run report (per field and query: bindings, duration, error; status `success` or `partial`), continue after a failing query, log it, and return it as the JSON response; verify tests for a successful run and for one failing query against a stub endpoint
+- [ ] 4.8 Serialize run, delete, clear and rebuild with one fair lock, refresh the searcher before releasing it, and verify tests "Two runs at once", "Field change during a run" and "Search after reindex"
+- [ ] 4.9 Reject the old multipart field `config` with 400 pointing to `/api/fields`, and verify a servlet test
+- [ ] 4.10 Document `runIndex`, `deleteDocuments`, `clearIndex` and `rebuildIndex` in `openapi.yaml` (multipart `values` and `fields`, run report examples for success and partial failure, 400 and 409 examples), validate the servlet responses with the helper, and verify the coverage and example tests pass
+- [ ] 4.11 Rewrite `doc/indexing.md` for field queries, positional bindings, `values`, `fields`, rebuild and the run report, update `examples/` to the new format, and verify an example field set indexes the example data in `examples/` with a local container
+
+## 5. Startup and persistence
+
+- [ ] 5.1 Store the configuration in the Lucene commit data on change (commit at once when idle, otherwise via the running operation's final commit) and keep it across `deleteAll()`; verify tests "Restart keeps the configuration", "Configuration without documents" and "Clear keeps the configuration across restarts"
+- [ ] 5.2 Rework `Main` options: optional `-c` with the new format (`dataSource`, `search`, `fields`), `-p`, `--index` (default `./index`), `--max-buffered-docs`, `--log-interval`, `--format-template`; read stored configuration first; verify tests "Plain start", "Initial configuration for a new index", "Stored configuration wins" and "Invalid file"
+- [ ] 5.3 Detect a 1.x config in `-c` by `lookupFields` and translate it (fields without queries, weight 0 when omitted, settings, startup options, deprecation warning), and verify tests "Existing installation starts" and "Old config keeps its search behaviour" with `examples/config.yml`
+- [ ] 5.4 Change the Dockerfile default command to `java -jar /opt/app/lookup.jar --index /index` and verify the image starts without a mount, and still starts with `-c /resources/config.yml` and a mounted 1.x file
+- [ ] 5.5 Remove dead code (`configpath` init parameter, `IndexConfig`/`IndexField` as API format, commented constructors and `purge` in `LuceneIndexWriter`) and verify the build and all tests pass
+- [ ] 5.6 Update `README.md` for starting without a config, the new options and the endpoints (pointing to `/api/openapi.json` as the reference), and verify the quick-start commands run as written
+
+## 6. Integration and release
+
+- [ ] 6.1 End to end against a local container and a SPARQL endpoint: start once with a new-format `-c` file and once without arguments using `PUT /api/settings/dataSource` and `POST /api/fields`, update and delete a field, rebuild, search, reindex and delete single documents by `values`, send invalid fields (400, previous state kept), restart and compare `ETag`s; record the commands and results in the PR description
+- [ ] 6.2 Give an AI agent only the base URL of a running Lookup and ask it to create a field, index one document and search for it; verify it succeeds using `/api` and the OpenAPI document alone, and fix any description it misreads
+- [ ] 6.3 Set the pom version to `1.2.0` and verify the built jar logs `DBpedia Lookup 1.2.0`
+- [ ] 6.4 Write the 1.2.0 release notes following `docs/release-notes-style-guide.md` in the Databus repo, with an upgrade note and the migration steps from design.md, and verify they cover every **BREAKING** item in proposal.md
+
+## Workflow follow-up
+
+- Commit and push to `dev` (builds `ghcr.io/dbpedia/lookup:dev`); Jan opens the PR `dev` → `main` and publishes release `1.2.0`.
+- After the release, verify the `lookup.jar` and `lookup.jar.sha256` assets and the `:1.2.0` and `:latest` images exist.
+- Archive the change after review.
