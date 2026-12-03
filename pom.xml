@@ -192,6 +192,9 @@
                                     <!-- Lucene ships Java-version-specific classes under META-INF/versions -->
                                     <manifestEntries>
                                         <Multi-Release>true</Multi-Release>
+                                        <!-- Read by Main.getVersion() -->
+                                        <Implementation-Title>DBpedia Lookup</Implementation-Title>
+                                        <Implementation-Version>${project.version}</Implementation-Version>
                                     </manifestEntries>
                                 </transformer>
                             </transformers>

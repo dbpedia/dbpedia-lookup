@@ -72,6 +72,15 @@ public class Main {
     private static Logger log;
 
     /**
+     * The version from the jar manifest (the pom.xml version), or "dev" when not
+     * running from the built jar, for example from an IDE.
+     */
+    public static String getVersion() {
+        String version = Main.class.getPackage().getImplementationVersion();
+        return version != null ? version : "dev";
+    }
+
+    /**
      * Run to start a jetty server that hosts the lookup servlet and makes it
      * accessible via HTTP
      *
@@ -85,7 +94,7 @@ public class Main {
         String resourceBasePath = null;
         int port = 8082;
 
-        log.info("1.0.3");
+        log.info("DBpedia Lookup " + getVersion());
 
         Options options = new Options();
         options.addOption(CLI_OPT_CONFIG, CLI_OPT_CONFIG_LONG, true, CLI_OPT_CONFIG_HELP);
