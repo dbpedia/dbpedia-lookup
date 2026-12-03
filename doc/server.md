@@ -195,16 +195,16 @@ The field type can be set to the following values:
 The field will be indexed and tokenized, which is useful for indexing any text with multiple words. Search queries can then return matches for each word.
 
 ### uri
-The field will be indexed but *not* tokenized or changed in any way. Useful for uris or other identifiers that should only match in its entirety. Uses the [UriAnalzyer](./src/main/java/org/dbpedia/lookup/indexer/UriAnalyzer.java).
+The field will be indexed but *not* tokenized or changed in any way. Useful for uris or other identifiers that should only match in its entirety. Uses the [UriAnalzyer](../src/main/java/org/dbpedia/lookup/indexer/UriAnalyzer.java).
 
 ### string
-The field will be indexed but *not* tokenized. The field value will be indexed in its *lowercase* form. [StringPhraseAnalyzer](./src/main/java/org/dbpedia/lookup/indexer/StringPhraseAnalyzer.java).
+The field will be indexed but *not* tokenized. The field value will be indexed in its *lowercase* form. [StringPhraseAnalyzer](../src/main/java/org/dbpedia/lookup/indexer/StringPhraseAnalyzer.java).
 
 ### stored
 Creates a field that is stored but not indexed. No changes to the string are applied.
 
 ### ngram
-Uses the [NGramAnalyzer](./src/main/java/org/dbpedia/lookup/indexer/NGramAnalyzer.java) to tokenize strings into ngrams of lengths between 3 and 5 characters.
+Uses the [NGramAnalyzer](../src/main/java/org/dbpedia/lookup/indexer/NGramAnalyzer.java) to tokenize strings into ngrams of lengths between 3 and 5 characters.
 
 ### numeric
 Saves the file as a numeric field. Numeric field can be used in arithmetic operations during query time. Additionally, numeric fields can be included as variables in the global boost formula

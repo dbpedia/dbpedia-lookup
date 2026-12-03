@@ -56,3 +56,5 @@ tb-graph
 index
 logs
 tdb
+# Release jar output (docker buildx build --target jar)
+dist/

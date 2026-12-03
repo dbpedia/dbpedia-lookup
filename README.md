@@ -70,13 +70,36 @@ There are two types of configuration files for lookup, each with their own docum
 
 There is a discussion thread on the DBpedia forums for questions and suggestions concerning this app and service [here](https://forum.dbpedia.org/t/new-dbpedia-lookup-application/607).
 
-## Building the Docker Image
+## Building
 
-In order to build the docker image run:
+The Docker build compiles the jar itself, so you don't need a local Maven:
 ```
-cd lookup
-mvn package
 docker build -t lookup .
 ```
 
-Do this before running `docker compose up`.
+`docker compose up --build` does the same. To get only the jar, without an image:
+```
+docker buildx build --target jar --output type=local,dest=dist .   # writes dist/lookup.jar
+```
+
+With a local Maven, `mvn package` writes `target/lookup-<version>-jar-with-dependencies.jar`.
+
+## Releases
+
+Each [GitHub release](https://github.com/dbpedia/dbpedia-lookup/releases) has:
+
+* `lookup.jar`, the runnable server jar (`java -jar lookup.jar -c config.yml`), plus its checksum `lookup.jar.sha256`
+* the image `ghcr.io/dbpedia/lookup:<version>`, for amd64 and arm64
+
+Download URL of the jar: `https://github.com/dbpedia/dbpedia-lookup/releases/download/<tag>/lookup.jar`
+
+Branches and images:
+
+* `dev` is the working branch. Every push builds `ghcr.io/dbpedia/lookup:dev`.
+* `main` holds released code only. Merge `dev` into `main` to prepare a release.
+
+To release:
+
+1. Set the new version in `pom.xml` on `dev` (for example `1.2.0`) and merge `dev` into `main`.
+2. Create a GitHub release on `main` with the tag `1.2.0` (or `v1.2.0`). The tag must match the `pom.xml` version, or the workflow stops.
+3. The [release workflow](.github/workflows/release.yml) attaches the jar to the release and pushes the images (`:1.2.0` and `:latest`; a pre-release does not move `:latest`).

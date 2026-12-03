@@ -1,0 +1,10 @@
+target
+dist
+.git
+.github
+.vscode
+.gitignore
+index
+logs
+doc
+examples
