@@ -1,0 +1,101 @@
+name: Release
+
+# Runs when a GitHub release is published, from the release's tag:
+#   1. builds lookup.jar and attaches it to the release, with lookup.jar.sha256
+#   2. builds and pushes the image with the version tag (and :latest unless it is a pre-release)
+# Merging into main builds nothing. To rebuild an existing release, run it by hand with its tag.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of an existing release to rebuild (e.g. 1.1.0)
+        required: true
+
+permissions:
+  contents: write # upload the jar to the release
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+      # Pre-releases get their version tag only and do not move :latest
+      PRERELEASE: ${{ github.event_name == 'release' && github.event.release.prerelease || false }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: Check the tag against the pom version and main
+        id: ver
+        run: |
+          set -euo pipefail
+          VERSION=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "pom.xml version $VERSION is not a version like 1.1.0."
+            exit 1
+          fi
+          if [ "${TAG#v}" != "$VERSION" ]; then
+            echo "Release tag $TAG does not match pom.xml version $VERSION."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "Release tag $TAG is not on main. Release from main only."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "ghcr.io/dbpedia/lookup:$VERSION"
+            if [ "$PRERELEASE" != "true" ]; then
+              echo "ghcr.io/dbpedia/lookup:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $VERSION (pre-release: $PRERELEASE)"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Same build stage as the image, so the release jar and the jar in the image are identical
+      - name: Build the jar
+        uses: docker/build-push-action@v7
+        with:
+          target: jar
+          outputs: type=local,dest=dist
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attach the jar to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum lookup.jar > lookup.jar.sha256
+          cat lookup.jar.sha256
+          gh release upload "$TAG" lookup.jar lookup.jar.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the image
+        uses: docker/build-push-action@v7
+        with:
+          push: true
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: ${{ steps.ver.outputs.tags }}

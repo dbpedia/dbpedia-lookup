@@ -1,8 +1,8 @@
 version: "3.0"
 services:
   lookup:
-    image: "dbpedia/lookup:dev"
-    build: ./lookup
+    image: "ghcr.io/dbpedia/lookup:dev"
+    build: .
     ports:
       - 8082:8082
     environment:

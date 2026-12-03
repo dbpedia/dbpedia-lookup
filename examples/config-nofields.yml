@@ -1,0 +1,12 @@
+version: "1.0"
+indexPath: ./index
+maxBufferedDocs: 1000000
+logInterval: 100
+exactMatchBoost: 10
+prefixMatchBoost: 7
+fuzzyMatchBoost: 1
+fuzzyEditDistance: 2
+fuzzyPrefixLength: 2
+maxResults: 10000
+format: JSON
+minScore: 0.1
