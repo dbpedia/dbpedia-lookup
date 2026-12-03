@@ -35,8 +35,10 @@ curl -X PUT http://localhost:8082/api/settings/dataSource -H 'Content-Type: appl
 curl -X POST http://localhost:8082/api/fields -H 'Content-Type: application/json' -d '{
   "name": "label",
   "search": {"queryByDefault": true, "highlight": true},
-  "queries": ["SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = \"en\") #VALUES# }"]
+  "queries": ["SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = \"en\") #VALUES# } LIMIT 1000"]
 }'
+
+# The LIMIT keeps a rebuild bounded: without it, a rebuild would index every English label in DBpedia
 
 # 3. Index some resources
 curl -X POST http://localhost:8082/api/index/run   --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"

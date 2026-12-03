@@ -8,6 +8,9 @@
 #   curl -X POST http://localhost:8082/api/index/run \
 #     --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"
 #
+# The LIMITs keep a rebuild bounded; without them, a rebuild would read all of DBpedia.
+# Runs with "values" stay restricted to the named resources either way.
+#
 # Queries are quoted: in YAML, a "#" after a space starts a comment, which would cut off
 # the #VALUES# placeholder. Block scalars (">" or "|") are safe as well.
 
@@ -41,6 +44,7 @@ fields:
           FILTER(lang(?label) = 'en')
           #VALUES#
         }
+        LIMIT 10000
 
   - name: comment
     type: text
@@ -56,6 +60,7 @@ fields:
           FILTER(lang(?comment) = 'en')
           #VALUES#
         }
+        LIMIT 10000
 
   # One field, two queries: types from the DBpedia ontology and from Wikidata links
   - name: type
@@ -64,5 +69,5 @@ fields:
       exact: true
       tokenize: false
     queries:
-      - "SELECT ?resource ?type WHERE { ?resource a ?type . FILTER(STRSTARTS(STR(?type), 'http://dbpedia.org/ontology/')) #VALUES# }"
-      - "SELECT ?resource ?type WHERE { ?resource a ?type . FILTER(STRSTARTS(STR(?type), 'http://www.wikidata.org/entity/')) #VALUES# }"
+      - "SELECT ?resource ?type WHERE { ?resource a ?type . FILTER(STRSTARTS(STR(?type), 'http://dbpedia.org/ontology/')) #VALUES# } LIMIT 10000"
+      - "SELECT ?resource ?type WHERE { ?resource a ?type . FILTER(STRSTARTS(STR(?type), 'http://www.wikidata.org/entity/')) #VALUES# } LIMIT 10000"
