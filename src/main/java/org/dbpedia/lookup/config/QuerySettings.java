@@ -5,12 +5,8 @@ import org.dbpedia.lookup.RequestUtils;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * Configuration loaded from a YAML Document. Please refer to the configuration
- * documentation
- * at https://github.com/dbpedia/lookup-application
- * 
- * @author Jan Forberg
- *
+ * The search settings of one request: the configured {@link SearchSettings}, overridden by the
+ * request's parameters.
  */
 public class QuerySettings {
 
@@ -44,25 +40,34 @@ public class QuerySettings {
 
 	private float fuzzyMatchBoost;
 
-	private int fuzzyPrefixLength = 2;
+	private int fuzzyPrefixLength;
 
-	private int fuzzyEditDistance = 1;
+	private int fuzzyEditDistance;
 
-	public QuerySettings(LookupConfig config) {
-		exactMatchBoost = config.getExactMatchBoost();
-		prefixMatchBoost = config.getPrefixMatchBoost();
-		maxResults = config.getMaxResults();
-		maxResultsCap = config.getMaxResultsCap();
-		format = config.getFormat();
-		minScore = config.getMinScore();
-		fuzzyEditDistance = config.getFuzzyEditDistance();
-		fuzzyMatchBoost = config.getFuzzyMatchBoost();
-		fuzzyPrefixLength = config.getFuzzyPrefixLength();
+	private final String boostFormula;
+
+	public QuerySettings(SearchSettings settings) {
+		exactMatchBoost = settings.getExactMatchBoost();
+		prefixMatchBoost = settings.getPrefixMatchBoost();
+		maxResults = settings.getMaxResults();
+		maxResultsCap = settings.getMaxResultsCap();
+		format = settings.getFormat();
+		minScore = settings.getMinScore();
+		fuzzyEditDistance = settings.getFuzzyEditDistance();
+		fuzzyMatchBoost = settings.getFuzzyMatchBoost();
+		fuzzyPrefixLength = settings.getFuzzyPrefixLength();
+		boostFormula = settings.getBoostFormula();
 
 		if (format == null || format.equals("")) {
-			format = LookupConfig.CONFIG_FIELD_FORMAT_XML;
+			format = SearchSettings.FORMAT_JSON;
 		}
+		applyCap();
+	}
 
+	private void applyCap() {
+		if (maxResultsCap > 0) {
+			maxResults = Math.min(maxResults, maxResultsCap);
+		}
 	}
 
 	public int getFuzzyEditDistance() {
@@ -97,15 +102,16 @@ public class QuerySettings {
 		return format;
 	}
 
+	public String getBoostFormula() {
+		return boostFormula;
+	}
+
 	public void parse(HttpServletRequest req) {
 
 		exactMatchBoost = RequestUtils.getFloatParameter(req, EXACT_MATCH_BOOST, exactMatchBoost);
 		prefixMatchBoost = RequestUtils.getFloatParameter(req, PREFIX_MATCH_BOOST, prefixMatchBoost);
 		maxResults = RequestUtils.getIntParameter(req, MAX_RESULTS, maxResults);
-
-		if (maxResultsCap > 0) {
-			maxResults = Math.min(maxResults, maxResultsCap);
-		}
+		applyCap();
 
 		format = RequestUtils.getStringParameter(req, FORMAT, format);
 		minScore = RequestUtils.getFloatParameter(req, MIN_SCORE, minScore);
@@ -113,6 +119,4 @@ public class QuerySettings {
 		fuzzyEditDistance = RequestUtils.getIntParameter(req, FUZZY_EDIT_DISTANCE, fuzzyEditDistance);
 		fuzzyPrefixLength = RequestUtils.getIntParameter(req, FUZZY_PREFIX_LENGTH, fuzzyPrefixLength);
 	}
-
-	
 }

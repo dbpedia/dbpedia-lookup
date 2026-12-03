@@ -7,21 +7,23 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.HashMap;
 
-import org.dbpedia.lookup.config.LookupConfig;
+import org.dbpedia.lookup.config.LookupConfiguration;
 import org.dbpedia.lookup.config.LookupField;
 import org.dbpedia.lookup.config.QuerySettings;
+import org.dbpedia.lookup.config.SearchSettings;
+import org.dbpedia.lookup.indexer.LookupIndex;
 import org.json.JSONObject;
 import org.junit.Test;
 
 public class LookupSearcherTest {
 
     private static JSONObject searchWithIndexAt(File indexPath) throws Exception {
-        LookupConfig config = LookupConfig.getDefault();
-        config.setIndexPath(indexPath.getAbsolutePath());
-        config.setFormat("JSON");
-
-        LookupSearcher searcher = new LookupSearcher(config);
-        return searcher.search(new QuerySettings(config), new HashMap<LookupField, String>(), null);
+        try (LookupIndex index = new LookupIndex(indexPath.toPath(), 0, LookupConfiguration::empty)) {
+            SearchSettings settings = new SearchSettings();
+            settings.setFormat("JSON");
+            LookupSearcher searcher = new LookupSearcher(index);
+            return searcher.search(new QuerySettings(settings), new HashMap<LookupField, String>(), null);
+        }
     }
 
     @Test

@@ -7,11 +7,11 @@ Defines how Lookup starts, where it keeps its field definitions and settings, an
 ## ADDED Requirements
 
 ### Requirement: Start without a config
-Lookup SHALL start without any argument. It SHALL listen on port 8082 (or `-p`) and use the index directory `./index` (or `--index <path>`). Searching an empty or missing index SHALL return `{"docs":[]}` in JSON format.
+Lookup SHALL start without any argument. It SHALL listen on port 8082 (or `-p`) and use the index directory `./index` (or `--index <path>`). Searching an empty index SHALL return `{"docs":[]}`.
 
 #### Scenario: Plain start
 - **WHEN** Lookup is started without arguments in an empty directory
-- **THEN** it serves `/api/search`, `/api/fields` and `/api/settings` on port 8082, `GET /api/fields` returns an empty list, and a JSON search returns `{"docs":[]}`
+- **THEN** it serves `/api/search`, `/api/fields` and `/api/settings` on port 8082, `GET /api/fields` returns an empty list, and a search returns `{"docs":[]}`
 
 #### Scenario: Container start
 - **WHEN** the image is started without a command and without a mounted config
@@ -59,7 +59,7 @@ Lookup SHALL store the field definitions and settings inside the index directory
 - **THEN** Lookup does not start and logs the validation error
 
 ### Requirement: Reading the old config format
-When the file given with `-c` has the top-level key `lookupFields`, Lookup SHALL read it as a Lookup 1.x config and translate it: `lookupFields` into fields without queries, search values into the `search` block, and `indexPath`, `maxBufferedDocs`, `logInterval` and `formatTemplate` into startup options. A field without `weight` SHALL keep weight 0 as in 1.x. Lookup SHALL log a deprecation warning and apply the result like a new-format file.
+A `-c` file with top-level keys other than `dataSource`, `search` and `fields` SHALL be read as a 1.x config and translated: `lookupFields` into fields without queries, search values into `search`, and `indexPath`, `maxBufferedDocs`, `logInterval`, `formatTemplate` into startup options. Omitted values SHALL keep their 1.x defaults. Lookup SHALL log a deprecation warning and apply the result like a new-format file.
 
 #### Scenario: Existing installation starts
 - **WHEN** Lookup is started with `-c /resources/config.yml` holding a 1.x config and an empty index directory
@@ -68,6 +68,14 @@ When the file given with `-c` has the top-level key `lookupFields`, Lookup SHALL
 #### Scenario: Old config keeps its search behaviour
 - **WHEN** a 1.x config defines `label` with weight 10, `exact: true` and type `string`
 - **THEN** the translated field `label` has type `string`, weight 10, `exact` true and no queries
+
+#### Scenario: Old config without fields
+- **WHEN** a 1.x config has `indexPath` and search settings but no `lookupFields`
+- **THEN** Lookup reads it as a 1.x config, with no fields
+
+#### Scenario: Old defaults are kept
+- **WHEN** a 1.x config leaves out a field's `weight` and the settings `format` and `maxResults`
+- **THEN** the translated field has weight 0, and the search settings have `format` `XML`, `maxResults` 0, and 0 for boosts and fuzzy parameters, as Lookup 1.x used
 
 #### Scenario: Old config with a mounted file still in place
 - **WHEN** the image is started with the 1.x command `-c /resources/config.yml` and the file is mounted

@@ -4,17 +4,18 @@ All tests are JUnit 4 in `src/test/java` and run with `docker buildx build --tar
 
 ## 0. Preparation
 
-- [ ] 0.1 Merge `main` into `dev` (or fast-forward `dev`) and verify `git log main..dev` and `git log dev..main` show no missing release commits
-- [ ] 0.2 Write a test that starts a searcher on an index with fields that are not in the config (as with `examples/config-nofields.yml`) and searches one of them; record whether the field is found, to confirm or refute the `populateFieldsFromIndex()` finding in design.md (Context), and verify the test runs in the Docker build
+- [x] 0.1 Merge `main` into `dev` (or fast-forward `dev`) and verify `git log main..dev` and `git log dev..main` show no missing release commits
+- [x] 0.2 Write a test that starts a searcher on an index with fields that are not in the config (as with `examples/config-nofields.yml`) and searches one of them; record whether the field is found, to confirm or refute the `populateFieldsFromIndex()` finding in design.md (Context), and verify the test runs in the Docker build
+  - Result (`LegacyIndexOnlyFieldTest`, against the 1.1.0 code): confirmed and worse. With a config without `lookupFields` every search fails with 500 (NullPointerException in `createQueryMap`). With a config that defines other fields, a field that exists only in the index is not searched. The test is removed with the old servlet in 2.1.
 
 ## 1. Configuration model
 
-- [ ] 1.1 Add `FieldDefinition` and `SearchDefaults` with the defaults from the field-configuration spec (tokenize `true`, weight `1`, other flags `false`) and verify a test that reads a field from YAML and from JSON gets the same object
-- [ ] 1.2 Add `Settings` with the blocks `dataSource` and `search`, data source (`sparql`, `tdb`, `tdb_build`, `memory`) and global search settings, defaults as in the settings-configuration spec, and verify tests for each mode's required values and for the defaults
-- [ ] 1.3 Add query validation with Jena `QueryFactory` (SELECT only, no `*`, exactly two projected variables, parse errors, missing `#VALUES#` as warning) that collects all errors with field name and query position, and verify one test per spec scenario under "Queries return key and value by position" and "Restricting queries to documents"
-- [ ] 1.4 Add validation of the field set (known types, unique names) and settings (format, boost formula, data source) returning `{"errors": [...], "warnings": [...]}`, and verify tests for unknown type, duplicate names, unknown format and invalid boost formula
-- [ ] 1.5 Add canonical JSON serialization and SHA-256 `ETag` for fields and settings, and verify tests that an omitted default and an explicit default give the same `ETag` and that the collection `ETag` does not depend on creation order
-- [ ] 1.6 Add `ConfigurationStore` holding an immutable `LookupConfiguration` in an `AtomicReference`, and verify a test that a snapshot taken before a replace stays unchanged after it
+- [x] 1.1 Add `FieldDefinition` and `SearchDefaults` with the defaults from the field-configuration spec (tokenize `true`, weight `1`, other flags `false`) and verify a test that reads a field from YAML and from JSON gets the same object
+- [x] 1.2 Add `Settings` with the blocks `dataSource` and `search`, data source (`sparql`, `tdb`, `tdb_build`, `memory`) and global search settings, defaults as in the settings-configuration spec, and verify tests for each mode's required values and for the defaults
+- [x] 1.3 Add query validation with Jena `QueryFactory` (SELECT only, no `*`, exactly two projected variables, parse errors, missing `#VALUES#` as warning) that collects all errors with field name and query position, and verify one test per spec scenario under "Queries return key and value by position" and "Restricting queries to documents"
+- [x] 1.4 Add validation of the field set (known types, unique names) and settings (format, boost formula, data source) returning `{"errors": [...], "warnings": [...]}`, and verify tests for unknown type, duplicate names, unknown format and invalid boost formula
+- [x] 1.5 Add canonical JSON serialization and SHA-256 `ETag` for fields and settings, and verify tests that an omitted default and an explicit default give the same `ETag` and that the collection `ETag` does not depend on creation order
+- [x] 1.6 Add `ConfigurationStore` holding an immutable `LookupConfiguration` in an `AtomicReference`, and verify a test that a snapshot taken before a replace stays unchanged after it
 
 ## 2. Search on the new model
 

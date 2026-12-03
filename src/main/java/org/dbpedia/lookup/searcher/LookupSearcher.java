@@ -1,6 +1,5 @@
 package org.dbpedia.lookup.searcher;
 
-import java.io.File;
 import java.io.IOException;
 import java.text.ParseException;
 import java.time.Instant;
@@ -11,6 +10,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map.Entry;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,13 +26,7 @@ import org.apache.lucene.document.StoredField;
 import org.apache.lucene.expressions.Expression;
 import org.apache.lucene.expressions.SimpleBindings;
 import org.apache.lucene.expressions.js.JavascriptCompiler;
-import org.apache.lucene.index.DirectoryReader;
-import org.apache.lucene.index.DocValuesType;
-import org.apache.lucene.index.FieldInfo;
 import org.apache.lucene.index.IndexableField;
-import org.apache.lucene.index.LeafReader;
-import org.apache.lucene.index.LeafReaderContext;
-import org.apache.lucene.index.PointValues;
 import org.apache.lucene.index.StoredFields;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.queries.function.FunctionScoreQuery;
@@ -55,12 +49,12 @@ import org.apache.lucene.search.highlight.SimpleHTMLFormatter;
 import org.apache.lucene.search.highlight.SimpleSpanFragmenter;
 import org.apache.lucene.search.join.JoinUtil;
 import org.apache.lucene.search.join.ScoreMode;
-import org.apache.lucene.store.FSDirectory;
 import org.dbpedia.lookup.Constants;
 import org.dbpedia.lookup.TimeUtils;
-import org.dbpedia.lookup.config.LookupConfig;
 import org.dbpedia.lookup.config.LookupField;
 import org.dbpedia.lookup.config.QuerySettings;
+import org.dbpedia.lookup.config.SearchSettings;
+import org.dbpedia.lookup.indexer.LookupIndex;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -84,202 +78,44 @@ public final class LookupSearcher {
 
     private static final String FIELD_HIGHLIGHT = "highlight";
 
-    private IndexSearcher searcher;
+    private final SimpleHTMLFormatter formatter = new SimpleHTMLFormatter();
 
-    private DoubleValuesSource boostValueSource;
+    private final StandardAnalyzer analyzer = new StandardAnalyzer();
 
-    private final SimpleHTMLFormatter formatter;
+    private final LookupIndex index;
 
-    private DirectoryReader reader;
+    /** Compiled boost formulas by formula text; a formula that does not compile maps to NONE. */
+    private final Map<String, DoubleValuesSource> boostSources = new ConcurrentHashMap<>();
 
-    private final StandardAnalyzer analyzer;
+    private static final DoubleValuesSource NONE = DoubleValuesSource.constant(1);
 
-    private final LookupConfig config;
-
-    private FSDirectory directory;
-
-    public LookupSearcher(LookupConfig config) throws IOException, java.text.ParseException {
-
-        if (config == null) {
-            this.config = LookupConfig.getDefault();
-        } else {
-            this.config = config;
-        }
-
-        this.formatter = new SimpleHTMLFormatter();
-        this.analyzer = new StandardAnalyzer();
-
-        refresh();
-
-        if (this.config.getBoostFormula() != null) {
-            createBoostSource(this.config);
-        }
+    public LookupSearcher(LookupIndex index) {
+        this.index = index;
     }
 
-    public void refresh() {
-        closeReaders();
-
-        try {
-            this.directory = FSDirectory.open(new File(config.getIndexPath()).toPath());
-            this.reader = DirectoryReader.open(directory);
-            this.searcher = new IndexSearcher(reader);
-
-            // Populate config from index fields
-            populateFieldsFromIndex();
-
-            System.out.println("Searcher has been refreshed");
-        } catch (IOException e) {
-            System.out.println("Searcher could not find an index to read at " + config.getIndexPath() + ".");
-        }
+    /** Makes the next search see the latest state of the index. */
+    public void refresh() throws IOException {
+        index.refresh();
     }
 
-    private void closeReaders() {
-        if (directory != null) {
-            try {
-                directory.close();
-            } catch (IOException e) {
-            }
-        }
-        if (reader != null) {
-            try {
-                reader.close();
-            } catch (IOException e) {
-            }
-        }
-    }
-
-    private void populateFieldsFromIndex() throws IOException {
-        Map<String, LookupField> existing = new HashMap<>();
-
-        if (config.getLookupFields() != null) {
-            for (LookupField lf : config.getLookupFields()) {
-                existing.put(lf.getName(), lf);
-            }
-        }
-
-        for (LeafReaderContext leaf : reader.leaves()) {
-            for (FieldInfo fi : leaf.reader().getFieldInfos()) {
-                if (!existing.containsKey(fi.name)) {
-                    LookupField lf = createLookupField(fi, leaf.reader());
-                    existing.put(fi.name, lf);
-                }
-            }
-        }
-
-        config.setLookupFields(existing.values().toArray(new LookupField[0]));
-    }
-
-    private LookupField createLookupField(FieldInfo fi, LeafReader reader) throws IOException {
-        LookupField lf = new LookupField();
-        lf.setName(fi.name);
-        lf.setQueryByDefault(true); // sensible default for ad-hoc config
-        lf.setWeight(1.0f);
-
-        DocValuesType dvType = fi.getDocValuesType();
-        String lowerName = fi.name.toLowerCase();
-
-        switch (dvType) {
-            case NUMERIC:
-                if (lowerName.contains("lat") || lowerName.contains("lon")) {
-                    lf.setType(Constants.CONFIG_FIELD_TYPE_GEO);
-                    lf.setTokenize(false);
-                } else if (lowerName.contains("date") || lowerName.contains("time")) {
-                    lf.setType(Constants.CONFIG_FIELD_TYPE_TIME);
-                    lf.setTokenize(false);
-                } else {
-                    lf.setType(Constants.CONFIG_FIELD_TYPE_NUMERIC);
-                    lf.setTokenize(false);
-                }
-                break;
-
-            case SORTED_SET:
-                lf.setType(Constants.CONFIG_FIELD_TYPE_STORED_SORTED);
-                lf.setTokenize(false);
-                break;
-
-            case SORTED:
-                lf.setType(Constants.CONFIG_FIELD_TYPE_STRING);
-                lf.setTokenize(true);
-                lf.setAllowPartialMatch(true);
-                break;
-
-            case BINARY:
-                lf.setType(Constants.CONFIG_FIELD_TYPE_STORED);
-                lf.setTokenize(false);
-                break;
-
-            case NONE:
-            default:
-                // GEO detection by point values
-                PointValues points = reader.getPointValues(fi.name);
-                if (points != null && points.getNumDimensions() == 2 && points.getBytesPerDimension() == Double.BYTES) {
-                    lf.setType(Constants.CONFIG_FIELD_TYPE_GEO);
-                    lf.setTokenize(false);
-                } else if (lowerName.contains("uri") || lowerName.contains("url")) {
-                    lf.setType(Constants.CONFIG_FIELD_TYPE_URI);
-                    lf.setTokenize(false);
-                } else {
-                    lf.setType(Constants.CONFIG_FIELD_TYPE_TEXT);
-                    lf.setTokenize(true);
-                }
-                break;
-        }
-
-        return lf;
-    }
-
-    /*
-    public void refresh() {
-
-        if (directory != null) {
-            try {
-                directory.close();
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
-        }
-
-        if (reader != null) {
-            try {
-                reader.close();
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
-        }
-
-        try {
-            this.directory = FSDirectory.open(new File(config.getIndexPath()).toPath());
-            this.reader = DirectoryReader.open(directory);
-            this.searcher = new IndexSearcher(reader);
-            System.out.println("Searcher has been refreshed");
-        } catch (IOException e) {
-            System.out.println("Searcher could not find an index to read at " + config.getIndexPath() + ".");
-        }
-    } */
-    private void createBoostSource(LookupConfig config) {
-
-        String boostFormula = config.getBoostFormula();
-
+    private DoubleValuesSource boostSource(String boostFormula) {
         if (boostFormula == null) {
-            return;
+            return null;
         }
-
-        try {
-            Expression expression = JavascriptCompiler.compile(boostFormula);
-            SimpleBindings bindings = new SimpleBindings();
-
-            for (String variable : expression.variables) {
-                System.out.println("Adding double value source for " + variable);
-                bindings.add(variable, DoubleValuesSource.fromLongField(variable));
+        DoubleValuesSource source = boostSources.computeIfAbsent(boostFormula, formula -> {
+            try {
+                Expression expression = JavascriptCompiler.compile(formula);
+                SimpleBindings bindings = new SimpleBindings();
+                for (String variable : expression.variables) {
+                    bindings.add(variable, DoubleValuesSource.fromLongField(variable));
+                }
+                return expression.getDoubleValuesSource(bindings);
+            } catch (ParseException e) {
+                System.err.println("Failed to create boost value source: " + e.getMessage());
+                return NONE;
             }
-
-            this.boostValueSource = expression.getDoubleValuesSource(bindings);
-
-        } catch (final ParseException e) {
-            System.err.println("Failed to create boost value source:");
-            System.err.println(e.getMessage());
-            this.boostValueSource = null;
-        }
+        });
+        return source == NONE ? null : source;
     }
 
     /**
@@ -315,8 +151,11 @@ public final class LookupSearcher {
     public JSONObject search(LookupField[] fields, String[] queries, QuerySettings settings,
             String join) {
 
-        // No index yet (fresh start, nothing indexed): nothing can match
-        if (this.searcher == null) {
+        IndexSearcher searcher;
+        try {
+            searcher = index.acquire();
+        } catch (IOException e) {
+            System.err.println("Could not open a searcher: " + e.getMessage());
             return createResults(settings, new JSONArray());
         }
 
@@ -349,8 +188,6 @@ public final class LookupSearcher {
                             long upperBound = parseISO8601AsLong(field, conditionStrings[1], Long.MAX_VALUE);
                             Query rangeQuery = LongPoint.newRangeQuery(field, lowerBound, upperBound);
                             queryBuilder.add(rangeQuery, required ? Occur.MUST : Occur.SHOULD);
-
-                            System.out.println(rangeQuery);
                         } else {
                             long exactValue = parseISO8601AsLong(field, query, Long.MIN_VALUE);
                             Query exactQuery = LongPoint.newExactQuery(field, exactValue);
@@ -452,6 +289,7 @@ public final class LookupSearcher {
 
             Query query = queryBuilder.build();
 
+            DoubleValuesSource boostValueSource = boostSource(settings.getBoostFormula());
             if (boostValueSource != null) {
                 query = FunctionScoreQuery.boostByValue(query, boostValueSource);
             }
@@ -460,25 +298,25 @@ public final class LookupSearcher {
 
             if (join != null) {
 
-                joinDocs = this.searcher.search(query, 10000);
+                joinDocs = searcher.search(query, 10000);
 
                 query = JoinUtil.createJoinQuery(FIELD_DOCUMENT_ID, true, join,
-                        query, this.searcher, ScoreMode.None);
-
-                System.out.println(query);
+                        query, searcher, ScoreMode.None);
             }
 
-            return getReturnResults(fields, settings, query, join, joinDocs);
+            return getReturnResults(searcher, fields, settings, query, join, joinDocs);
 
         } catch (IOException e) {
             System.out.println("querying went wrong");
+        } finally {
+            index.release(searcher);
         }
 
         return null;
     }
 
-    private JSONObject getReturnResults(LookupField[] fields, QuerySettings settings, Query query, String join, TopDocs joinDocs) throws IOException {
-        ArrayList<ScoredDocument> documents = runQuery(query, settings.getMaxResult());
+    private JSONObject getReturnResults(IndexSearcher searcher, LookupField[] fields, QuerySettings settings, Query query, String join, TopDocs joinDocs) throws IOException {
+        ArrayList<ScoredDocument> documents = runQuery(searcher, query, settings.getMaxResult());
         JSONArray documentArray = new JSONArray();
         HashMap<String, Float> joinScoreMap = null;
 
@@ -542,7 +380,7 @@ public final class LookupSearcher {
 
     private static JSONObject createResults(QuerySettings settings, JSONArray documentArray) {
         JSONObject returnResults = new JSONObject();
-        returnResults.put(settings.getFormat().equalsIgnoreCase(LookupConfig.CONFIG_FIELD_FORMAT_XML) ? FIELD_RESULT
+        returnResults.put(settings.getFormat().equalsIgnoreCase(SearchSettings.FORMAT_XML) ? FIELD_RESULT
                 : FIELD_DOCUMENTS, documentArray);
 
         return returnResults;
@@ -613,7 +451,7 @@ public final class LookupSearcher {
      * @throws IOException
      * @throws InvalidTokenOffsetsException
      */
-    private ArrayList<ScoredDocument> runQuery(Query query, int maxResults) throws IOException {
+    private ArrayList<ScoredDocument> runQuery(IndexSearcher searcher, Query query, int maxResults) throws IOException {
 
         ArrayList<ScoredDocument> resultList = new ArrayList<>();
 
@@ -682,11 +520,11 @@ public final class LookupSearcher {
 
                     String highlightValue = highlightField(query, name, value);
 
-                    if (highlightValue != null && fieldFormat.equalsIgnoreCase(LookupConfig.CONFIG_FIELD_FORMAT_JSON)) {
+                    if (highlightValue != null && fieldFormat.equalsIgnoreCase(SearchSettings.FORMAT_JSON)) {
                         value = highlightValue;
                     }
 
-                    if (fieldFormat.equalsIgnoreCase(LookupConfig.CONFIG_FIELD_FORMAT_JSON_FULL)) {
+                    if (fieldFormat.equalsIgnoreCase(SearchSettings.FORMAT_JSON_FULL)) {
                         jsonValue.put(FIELD_HIGHLIGHT, highlightValue != null ? highlightValue : value);
                     }
 
@@ -694,7 +532,7 @@ public final class LookupSearcher {
                 }
             }
 
-            if (fieldFormat.equalsIgnoreCase(LookupConfig.CONFIG_FIELD_FORMAT_JSON_FULL)) {
+            if (fieldFormat.equalsIgnoreCase(SearchSettings.FORMAT_JSON_FULL)) {
                 documentMap.get(f.name()).add(jsonValue);
             } else {
                 documentMap.get(f.name()).add(value);
@@ -725,13 +563,6 @@ public final class LookupSearcher {
             System.err.println("hightlighting went wrong");
             System.err.println(e);
             return value;
-        }
-    }
-
-    public void close() {
-        try {
-            reader.close();
-        } catch (IOException e) {
         }
     }
 

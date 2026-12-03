@@ -36,7 +36,11 @@ The `search` block SHALL hold the search settings that belong to no field: `exac
 - **THEN** Lookup responds with 400 and keeps the previous settings
 
 ### Requirement: Settings defaults
-Omitted search settings SHALL take the defaults Lookup uses today when the config file leaves them out: `format` `XML`, `fuzzyEditDistance` 1, `fuzzyPrefixLength` 2, no boost formula, and 0 for the remaining numbers (`maxResultsCap` 0 means no cap). Without a data source, settings SHALL be accepted, and index runs SHALL fail with 409 until one is set.
+Omitted search settings SHALL take defaults that give useful results: `exactMatchBoost` 10, `prefixMatchBoost` 7, `fuzzyMatchBoost` 1, `fuzzyEditDistance` 2, `fuzzyPrefixLength` 2, `maxResults` 100, `maxResultsCap` 0 (no cap), `minScore` 0, `format` `JSON`, no boost formula. Without a data source, settings SHALL be accepted, and index runs SHALL fail with 409 until one is set.
+
+#### Scenario: Fresh settings find documents
+- **WHEN** no search settings were ever set and a client searches for a term that is in the index
+- **THEN** the search returns the matching documents as JSON
 
 #### Scenario: Index run without data source
 - **WHEN** no data source is set and a client starts an index run
