@@ -17,7 +17,7 @@ Name, type, search behaviour and the queries that fill a field belong together. 
 - **Run report.** Index runs log and return, per field and query, the number of bindings, the duration and any error. A failing query does not stop the others; the run reports a partial failure.
 - **Persistence.** Fields and settings are stored with the index, in the Lucene commit data, so index and definitions always belong to the same commit and survive a restart.
 - **BREAKING: Startup.** `-c` is no longer required. Without arguments Lookup starts on port 8082 with the index at `./index` and the stored fields, or an empty field set. `-c <file>` now takes a config in the new format (`dataSource`, `search`, `fields`), applied when the index holds no stored configuration. A 1.x config (recognized by `lookupFields`) is still read and translated, with a deprecation warning. The Docker default command drops `-c /resources/config.yml`.
-- **OpenAPI description.** Lookup serves an OpenAPI 3.1 document of its whole HTTP API at `/api/openapi.json` and `/api/openapi.yaml`, with a discoverable entry point `GET /api` and a `Link: rel="service-desc"` header on every API response. It is written for AI agents as much as for people: verb-first `operationId`s, descriptions that state side effects, and a validated example for every request and response.
+- **OpenAPI description.** `GET /api` returns an OpenAPI 3.1 document of the whole HTTP API, JSON by default, YAML or an interactive HTML documentation page (bundled Swagger UI, no CDN) through content negotiation, and every API response carries `Link: </api>; rel="service-desc"`. It is written for AI agents as much as for people: verb-first `operationId`s, descriptions that state side effects, and a validated example for every request and response.
 - **Removed:** the second config load in `LookupSearcherServlet`, `populateFieldsFromIndex()`, and the field `type` in index runs. Only defined fields are searchable.
 - Release as **1.2.0** after merging `dev` into `main`.
 
@@ -28,7 +28,7 @@ Name, type, search behaviour and the queries that fill a field belong together. 
 - `field-configuration`: field definitions (name, type, search defaults, queries), their validation, the `/api/fields` endpoints, and how they drive search.
 - `settings-configuration`: data source and global search settings, the `/api/settings` endpoints.
 - `indexing`: index runs over the field definitions: reindexing and removing single documents by `values`, restricting runs to fields, full rebuild, clear, and the run report.
-- `api-description`: the served OpenAPI document, the `/api` entry point, and the rules that keep the document complete and usable for agents.
+- `api-description`: the OpenAPI document at `/api` with content negotiation, and the rules that keep the document complete and usable for agents.
 - `server-startup`: starting without a config, persistence of fields and settings with the index, the initial config file, and reading the old config format.
 
 ### Modified Capabilities
@@ -37,8 +37,8 @@ None. The project has no specs yet.
 
 ## Impact
 
-- **Code:** `Main`, `LookupSearcherServlet`, `LookupIndexerServlet`, `LookupSearcher`, `LookupIndexer`, `LuceneIndexWriter`, `QuerySettings`; `LookupConfig`, `LookupField`, `IndexConfig`, `IndexField` are replaced by the new model or kept only to read the old format. New servlets for `/api/fields`, `/api/settings`, `/api` and the OpenAPI document; a hand-written `src/main/resources/openapi.yaml`.
+- **Code:** `Main`, `LookupSearcherServlet`, `LookupIndexerServlet`, `LookupSearcher`, `LookupIndexer`, `LuceneIndexWriter`, `QuerySettings`; `LookupConfig`, `LookupField`, `IndexConfig`, `IndexField` are replaced by the new model or kept only to read the old format. New servlets for `/api/fields`, `/api/settings` and `/api` (the OpenAPI document); a hand-written `src/main/resources/openapi.yaml`.
 - **HTTP API:** new endpoints; `POST /api/index/run` changes its parameters (breaking). `/api/search` keeps its parameters and per-request overrides.
 - **Operations:** the config mount is no longer needed; the index volume now also holds the configuration. All write endpoints remain unauthenticated and must not be publicly reachable.
 - **Docs:** `README.md`, `doc/server.md`, `doc/indexing.md`, `examples/`, release notes with a migration guide.
-- **Dependencies:** none new at runtime. Jena's `QueryFactory` (already a dependency) parses and validates queries. Test scope only: an OpenAPI parser and a JSON Schema validator to check the document, its examples and actual responses.
+- **Dependencies:** Jena's `QueryFactory` (already a dependency) parses and validates queries. At runtime, the Swagger UI webjar (Apache 2.0) for the HTML page, served from the jar. Test scope only: an OpenAPI parser and a JSON Schema validator to check the document, its examples and actual responses.

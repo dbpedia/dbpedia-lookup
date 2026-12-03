@@ -105,7 +105,9 @@ The Dockerfile's default command becomes `java -jar /opt/app/lookup.jar --index 
 
 ### 11. OpenAPI document: hand-written, checked by tests
 
-The document is a hand-written `src/main/resources/openapi.yaml`, the single source. At startup Lookup loads it, sets `info.version` from the jar manifest, and serves it as YAML and, converted with Jackson, as JSON. A small `ApiServlet` serves `/api`, `/api/openapi.json` and `/api/openapi.yaml`; a filter on `/api/*` adds the `Link: </api/openapi.json>; rel="service-desc"` header (RFC 8631).
+The document is a hand-written `src/main/resources/openapi.yaml`, the single source. At startup Lookup loads it, sets `info.version` from the jar manifest, and serves it as YAML and, converted with Jackson, as JSON. A small `ApiServlet` serves it at `/api` only and picks the best match for `Accept` by q-value: HTML for `text/html`, YAML for `application/yaml` or `application/vnd.oai.openapi`, otherwise JSON; 406 if nothing fits; always `Vary: Accept`. Browsers put `text/html` first and get the page; `curl` and most HTTP libraries send `*/*` or nothing and get JSON. A filter on `/api/*` adds the `Link: </api>; rel="service-desc"` header (RFC 8631).
+
+Alternative: separate URLs such as `/api/openapi.json` plus a JSON entry point at `/api`. Rejected: the OpenAPI document already lists every endpoint, so a second entry document would only duplicate it, and one URL per resource with content negotiation is the plainer HTTP design.
 
 Alternative: generating the document from code annotations (swagger-core). Lookup uses plain servlets without JAX-RS, so annotations would describe little without rewriting the servlets, and generated descriptions tend to be thin, which is the opposite of what agents need. Rejected.
 
@@ -118,7 +120,19 @@ A hand-written document can drift from the code, so tests guard it:
 
 Per-field search parameters (`<field>Weight` etc.) cannot be expressed as OpenAPI parameters, because their names depend on the configured fields. They are explained in the search operation's description with a concrete example and a pointer to `listFields`, and the fixed parameters are documented as normal query parameters.
 
-### 12. What is removed
+### 12. HTML page: bundled Swagger UI
+
+For `text/html`, `/api` returns a small HTML page that loads Swagger UI and points it at `/api` with `Accept: application/json`. Swagger UI comes from the `org.webjars:swagger-ui` webjar (Apache 2.0) inside the fat jar; its assets are served from `/api/ui/*` by a resource servlet. The "Try it out" function sends requests to the same Lookup (relative `servers` URL).
+
+Alternatives:
+
+- Loading Swagger UI, Redoc or Scalar from a CDN: no dependency in the jar, but the page breaks without internet access and every visit calls a third party. Rejected.
+- Redoc: nicer reading view, but no way to send requests from the page. Rejected for that reason.
+- Rendering HTML ourselves from the document: full control, but a lot of work for what Swagger UI does already.
+
+The webjar adds a few MB to the jar. The `/api/ui/*` assets are excluded from the route coverage test (they are not API operations), and the `Link` header filter skips them.
+
+### 13. What is removed
 
 The `configpath` init parameter and the second load in `LookupSearcherServlet`, `populateFieldsFromIndex()` and `createLookupField()`, the `config` multipart field, `IndexConfig`/`IndexField` as an API format, and the dead code in `LuceneIndexWriter` (commented constructors, `purge`). `LookupConfig` stays only as the reader for the 1.x format.
 

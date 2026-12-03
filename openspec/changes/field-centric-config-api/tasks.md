@@ -23,9 +23,10 @@ All tests are JUnit 4 in `src/test/java` and run with `docker buildx build --tar
 - [ ] 2.3 Verify with a concurrency test that searches running while a field is updated all succeed and each uses either the old or the new definitions
 - [ ] 2.4 Move `formatTemplate` to the startup option `--format-template` and verify a test that an XML search result is transformed with the given template
 
-- [ ] 2.5 Add `src/main/resources/openapi.yaml` (OpenAPI 3.1) with shared schemas (field, search defaults, settings blocks, run report, error body), serve it at `/api/openapi.json` and `/api/openapi.yaml` with `info.version` from the manifest, add `GET /api` and the `Link: rel="service-desc"` filter on `/api/*`; verify tests for "JSON and YAML", "Version matches", "Valid document", "Entry point" and "Link header"
-- [ ] 2.6 Add the test harness that keeps the document honest: route coverage in both directions, every example valid against its schema, unique verb-first `operationId`s, and a helper that validates servlet responses against the documented schema; verify the tests fail when a route or example is removed from the document
-- [ ] 2.7 Document `search` and `refresh` in `openapi.yaml` (fixed parameters, per-field parameters explained with the example from the api-description spec, examples for each format and for 400), validate search responses in the servlet tests with the helper from 2.6, and verify the coverage and example tests pass
+- [ ] 2.5 Add `src/main/resources/openapi.yaml` (OpenAPI 3.1) with shared schemas (field, search defaults, settings blocks, run report, error body), serve it at `GET /api` with `info.version` from the manifest and content negotiation (JSON default, YAML on request, 406, `Vary: Accept`), add the `Link: </api>; rel="service-desc"` filter on `/api/*`; verify tests for "Version matches", "Valid document", "Default is JSON", "YAML on request", "Unsupported format" and "Link header"
+- [ ] 2.6 Serve an HTML page for `Accept: text/html` at `/api` with Swagger UI from the `org.webjars:swagger-ui` webjar (assets under `/api/ui/*`, pointed at `/api` as JSON), and verify tests "Browser opens the API root" (status, content type, page references only local assets) plus a manual check that the page renders with networking disabled and "Try it out" runs a search
+- [ ] 2.7 Add the test harness that keeps the document honest: route coverage in both directions, every example valid against its schema, unique verb-first `operationId`s, and a helper that validates servlet responses against the documented schema; verify the tests fail when a route or example is removed from the document
+- [ ] 2.8 Document `search` and `refresh` in `openapi.yaml` (fixed parameters, per-field parameters explained with the example from the api-description spec, examples for each format and for 400), validate search responses in the servlet tests with the helper from 2.7, and verify the coverage and example tests pass
 
 ## 3. Field and settings API
 
@@ -57,12 +58,12 @@ All tests are JUnit 4 in `src/test/java` and run with `docker buildx build --tar
 - [ ] 5.3 Detect a 1.x config in `-c` by `lookupFields` and translate it (fields without queries, weight 0 when omitted, settings, startup options, deprecation warning), and verify tests "Existing installation starts" and "Old config keeps its search behaviour" with `examples/config.yml`
 - [ ] 5.4 Change the Dockerfile default command to `java -jar /opt/app/lookup.jar --index /index` and verify the image starts without a mount, and still starts with `-c /resources/config.yml` and a mounted 1.x file
 - [ ] 5.5 Remove dead code (`configpath` init parameter, `IndexConfig`/`IndexField` as API format, commented constructors and `purge` in `LuceneIndexWriter`) and verify the build and all tests pass
-- [ ] 5.6 Update `README.md` for starting without a config, the new options and the endpoints (pointing to `/api/openapi.json` as the reference), and verify the quick-start commands run as written
+- [ ] 5.6 Update `README.md` for starting without a config, the new options and the endpoints (pointing to `GET /api` as the reference), and verify the quick-start commands run as written
 
 ## 6. Integration and release
 
 - [ ] 6.1 End to end against a local container and a SPARQL endpoint: start once with a new-format `-c` file and once without arguments using `PUT /api/settings/dataSource` and `POST /api/fields`, update and delete a field, rebuild, search, reindex and delete single documents by `values`, send invalid fields (400, previous state kept), restart and compare `ETag`s; record the commands and results in the PR description
-- [ ] 6.2 Give an AI agent only the base URL of a running Lookup and ask it to create a field, index one document and search for it; verify it succeeds using `/api` and the OpenAPI document alone, and fix any description it misreads
+- [ ] 6.2 Give an AI agent only the base URL of a running Lookup and ask it to create a field, index one document and search for it; verify it succeeds using the OpenAPI document from `GET /api` alone, and fix any description it misreads
 - [ ] 6.3 Set the pom version to `1.2.0` and verify the built jar logs `DBpedia Lookup 1.2.0`
 - [ ] 6.4 Write the 1.2.0 release notes following `docs/release-notes-style-guide.md` in the Databus repo, with an upgrade note and the migration steps from design.md, and verify they cover every **BREAKING** item in proposal.md
 
