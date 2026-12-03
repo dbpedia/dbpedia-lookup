@@ -4,6 +4,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -15,20 +19,33 @@ import org.dbpedia.lookup.config.ConfigurationException;
 import org.dbpedia.lookup.config.FieldDefinition;
 import org.dbpedia.lookup.config.Json;
 import org.dbpedia.lookup.config.LookupConfig;
+import org.dbpedia.lookup.config.LookupConfiguration;
 import org.dbpedia.lookup.config.LookupField;
 import org.dbpedia.lookup.config.SearchDefaults;
 import org.dbpedia.lookup.config.SearchSettings;
 import org.dbpedia.lookup.config.Validation;
 import org.dbpedia.lookup.config.ValidationResult;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * The file given with {@code -c}. In the current format it has the top-level keys
- * {@code dataSource}, {@code search} and {@code fields}. A file with any other top-level key
- * (e.g. {@code lookupFields} or {@code indexPath}) is a Lookup 1.x config and is translated.
+ * A configuration file: {@code config.yml} in the data directory, or the deprecated {@code -c}
+ * file. In the current format it has the top-level keys {@code dataSource}, {@code search} and
+ * {@code fields}. A file with any other top-level key (e.g. {@code lookupFields} or
+ * {@code indexPath}) is a Lookup 1.x config and is translated.
  */
 public final class ConfigFile {
+
+    private static final Logger logger = LoggerFactory.getLogger(ConfigFile.class);
+
+    private static final String HEADER = String.join("\n",
+            "# DBpedia Lookup configuration.",
+            "# Lookup reads this file at startup and rewrites it on every change over the API",
+            "# (/api/config). Edit it only while Lookup is stopped; comments are not kept.",
+            "");
 
     private static final Set<String> KEYS = Set.of("dataSource", "search", "fields");
 
@@ -155,6 +172,32 @@ public final class ConfigFile {
         }
         field.setSearch(search);
         return field;
+    }
+
+    /**
+     * Writes the configuration to {@code path}: into a temporary file next to it, then moved over
+     * it in one step, so a crash never leaves half a file. Where the target cannot be replaced
+     * (e.g. a single file bind-mounted into a container) it is overwritten in place.
+     */
+    public static void write(Path path, LookupConfiguration configuration) throws IOException {
+        byte[] content = (HEADER + Json.writeYaml(configuration.toDocument())).getBytes(StandardCharsets.UTF_8);
+        Path target = path.toAbsolutePath();
+        Files.createDirectories(target.getParent());
+        Path temp = Files.createTempFile(target.getParent(), "." + target.getFileName(), ".tmp");
+        try {
+            Files.write(temp, content);
+            try {
+                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                if (Files.isDirectory(target)) {
+                    throw e;
+                }
+                logger.warn("Cannot replace " + target + " in one step (" + e + "), overwriting it in place");
+                Files.write(target, content);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 
     public ConfigurationDocument getDocument() {

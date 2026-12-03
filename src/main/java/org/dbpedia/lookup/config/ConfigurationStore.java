@@ -1,20 +1,26 @@
 package org.dbpedia.lookup.config;
 
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.io.IOException;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Holds the current configuration snapshot. Readers take a snapshot with {@link #get()} and use
  * it for the whole request; writers validate their change, build a new snapshot and swap it in
- * atomically. Every change is passed to the listeners, e.g. to store it with the index.
+ * atomically. Writes run one at a time. Each new snapshot is persisted (written to the
+ * configuration file) before it becomes current: if persisting fails, the change fails with 500
+ * and the previous configuration stays active.
  */
 public class ConfigurationStore {
 
+    /** Stores a new configuration, e.g. in the configuration file. */
+    public interface Persistence {
+        void save(LookupConfiguration configuration) throws IOException;
+    }
+
     private final AtomicReference<LookupConfiguration> current;
 
-    private final List<Consumer<LookupConfiguration>> listeners = new CopyOnWriteArrayList<>();
+    private volatile Persistence persistence;
 
     public ConfigurationStore(LookupConfiguration initial) {
         this.current = new AtomicReference<>(initial);
@@ -24,8 +30,16 @@ public class ConfigurationStore {
         return current.get();
     }
 
-    public void addListener(Consumer<LookupConfiguration> listener) {
-        listeners.add(listener);
+    public void setPersistence(Persistence persistence) {
+        this.persistence = persistence;
+    }
+
+    /**
+     * Runs {@code change} with all writes held off, so that a precondition it checks first
+     * (e.g. {@code If-Match}) still holds when it changes the configuration.
+     */
+    public synchronized <T> T atomically(Supplier<T> change) {
+        return change.get();
     }
 
     /** Creates a field. 409 if it exists, 400 if it is invalid. Returns the warnings. */
@@ -102,9 +116,14 @@ public class ConfigurationStore {
     }
 
     private void apply(LookupConfiguration next) {
-        current.set(next);
-        for (Consumer<LookupConfiguration> listener : listeners) {
-            listener.accept(next);
+        Persistence target = persistence;
+        if (target != null) {
+            try {
+                target.save(next);
+            } catch (IOException e) {
+                throw new ConfigurationException(500, "the configuration could not be stored, nothing was changed: " + e);
+            }
         }
+        current.set(next);
     }
 }

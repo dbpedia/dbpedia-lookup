@@ -1,7 +1,7 @@
 # Lookup Server
 
-Lookup is one HTTP server that holds a Lucene index, its configuration, and the API to search,
-configure and fill it. The complete API reference is served by Lookup itself:
+Lookup is one HTTP server that holds a Lucene index, its configuration file, and the API to
+search, configure and fill it. The complete API reference is served by Lookup itself:
 
 * `GET /api` — the OpenAPI 3.1 description as JSON (`Accept: application/yaml` for YAML)
 * open `http://localhost:8082/api` in a browser for interactive documentation where you can
@@ -19,29 +19,39 @@ Lookup starts without any argument:
 
 ```
 java -jar lookup.jar
-docker run -p 8082:8082 -v $(pwd)/index:/index ghcr.io/dbpedia/lookup:latest
+docker run -p 8082:8082 -v $(pwd)/data:/data ghcr.io/dbpedia/lookup:latest
 ```
 
-It then has no fields, default search settings and no data source. Searches return
-`{"docs":[]}` until something is indexed.
+Everything Lookup keeps is in its data directory (`./data`, in the image `/data`):
+
+```
+data/
+  config.yml   the configuration: fields, data source, search settings
+  index/       the Lucene index
+```
+
+Without a `config.yml` Lookup has no fields, default search settings and no data source, and
+searches return `{"docs":[]}` until something is indexed. To start from an example, copy it:
+`cp examples/dbpedia.yml data/config.yml`.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `-p`, `--port <port>` | `8082` | HTTP port |
-| `--index <path>` | `./index` (image: `/index`) | Index directory. The configuration is stored inside it. |
-| `-c`, `--config <file>` | — | Initial configuration for an index that has none yet (see below) |
+| `--data <dir>` | `./data` (image: `/data`) | Data directory with `config.yml` and `index/` |
+| `-c`, `--config <file>` | — | Deprecated, see [below](#deprecated--c) |
 | `--max-buffered-docs <n>` | Lucene's default | Flush the index writer after `n` buffered documents |
 | `--log-interval <n>` | none | Log every `n`-th binding during index runs |
 | `--format-template <file>` | — | XSLT template applied to `format=XML` search results |
 | `-h`, `--home <dir>` | — | Directory with static files (e.g. `index.html`) served at `/` |
 | `--help` | | Show the options |
 
-Port, index location and indexer tuning are startup options only; they cannot be changed over
+Port, data directory and indexer tuning are startup options only; they cannot be changed over
 HTTP.
 
 ## Configuration model
 
-The configuration has three parts, all readable and changeable over HTTP:
+The configuration has three parts, all readable and changeable over HTTP and all in
+`config.yml`:
 
 * **fields** (`/api/config/fields`): what the index holds and how it is searched
 * **dataSource** (`/api/config/dataSource`): where index runs read their data from
@@ -52,10 +62,52 @@ marked. Search defaults and search settings apply from the next search request; 
 `type` and `queries` and the data source apply to index runs started after the change. To apply
 new queries or types to existing documents, run the index (see [indexing.md](./indexing.md)).
 
-The configuration is stored inside the index directory (in the Lucene commit data). After a
-restart with the same `--index`, fields, settings and their `ETag`s are the same. Clearing the
-index keeps the configuration. Backing up or moving the index directory moves the configuration
-with it.
+### The configuration file
+
+`config.yml` in the data directory is the configuration. Lookup reads it at startup, and every
+change over the API is written back to it before the request returns, so the file and the
+running server always agree. Two ways to change the configuration, with the same result:
+
+* over the API, while Lookup runs;
+* by editing `config.yml` while Lookup is stopped, then starting it. Lookup only reads the file
+  at startup: a hand edit while it runs is overwritten by the next change over the API.
+
+The file is written in one step (a temporary file moved over it), so a crash never leaves half a
+file. Comments in the file are not kept once Lookup rewrites it. If the file cannot be written
+(for example a read-only directory), the change fails with 500 and nothing is changed. An
+invalid file stops the start with all validation errors.
+
+`GET /api/config` returns the same content as JSON. Clearing the index keeps the configuration;
+backing up or moving the data directory moves both.
+
+The file has the three parts, each optional:
+
+```yaml
+dataSource:
+  mode: sparql
+  sparqlEndpoint: https://dbpedia.org/sparql
+search:
+  maxResults: 20
+fields:
+  - name: label
+    search:
+      queryByDefault: true
+    queries:
+      # Quote queries or use a block scalar (">"): in YAML, a "#" after a space
+      # starts a comment and would cut off the #VALUES# placeholder.
+      - "SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }"
+```
+
+See [examples/](../examples) for complete files.
+
+### Concurrent changes
+
+Changes run one at a time, so two requests at once never mix. To also prevent a lost update
+(two clients read the same version, the second write silently overwrites the first), send the
+`ETag` you read back in `If-Match`: if someone changed the resource in between, Lookup answers
+412 and changes nothing. Read again and apply your change to the current version. For
+`POST /api/config/fields`, use the `ETag` of `GET /api/config/fields`. Two Lookup processes
+cannot share a data directory: the second one does not start, because the index is locked.
 
 ### Fields
 
@@ -181,37 +233,19 @@ against the working directory.
 | `boostFormula` | none | Lucene expression over `score` and numeric fields, e.g. `score * ln(2 + population)` |
 
 `GET /api/config/search` returns them; `PUT /api/config/search` replaces the block (omitted
-values are reset to their defaults). `GET /api/config` returns the whole configuration (`dataSource`, `search`
-and `fields`), in the structure of a `-c` file.
+values are reset to their defaults). `GET /api/config` returns the whole configuration
+(`dataSource`, `search` and `fields`), as in `config.yml`.
 
-## Initial configuration file (`-c`)
+## Deprecated: `-c`
 
-`-c <file>` gives a new index its first configuration. The file has the same three parts as
-the API, each optional:
-
-```yaml
-dataSource:
-  mode: sparql
-  sparqlEndpoint: https://dbpedia.org/sparql
-search:
-  maxResults: 20
-fields:
-  - name: label
-    search:
-      queryByDefault: true
-    queries:
-      # Quote queries or use a block scalar (">"): in YAML, a "#" after a space
-      # starts a comment and would cut off the #VALUES# placeholder.
-      - "SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }"
-```
-
-The file is applied only if the index holds no configuration yet; otherwise the stored
-configuration stays active and the log says the file was ignored. An invalid file stops the
-start with the validation errors. See [examples/](../examples) for complete files.
+`-c <file>` is still accepted, for existing installations, and logs a deprecation warning. If the
+data directory has no `config.yml` yet, the file is copied (translated, if it is a 1.x config)
+to `config.yml`, and from then on Lookup reads and writes `config.yml`. If `config.yml` exists,
+`-c` is ignored. Use `config.yml` instead.
 
 ### Lookup 1.x config files
 
-A `-c` file with other top-level keys (such as `lookupFields`, `indexPath`, `maxResults`) is
+A config file with other top-level keys (such as `lookupFields`, `indexPath`, `maxResults`) is
 read as a Lookup 1.x server config and translated, with a deprecation warning:
 
 * `lookupFields` become fields without queries, with their search values (an omitted `weight`
@@ -219,7 +253,8 @@ read as a Lookup 1.x server config and translated, with a deprecation warning:
 * the search values become the `search` block, with the 1.x defaults for omitted values
   (`format` `XML`, 0 for numbers);
 * `indexPath`, `maxBufferedDocs`, `logInterval` and `formatTemplate` become startup options
-  unless given on the command line; static files are served from the config file's directory.
+  unless given on the command line (`indexPath` replaces `index/` in the data directory);
+  static files are served from the config file's directory.
 
 Existing installations therefore start and search as before. To fill the fields with the new
 indexer, add `queries` to them (`PUT /api/config/fields/{name}`) and set a data source.

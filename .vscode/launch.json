@@ -10,15 +10,7 @@
             "request": "launch",
             "mainClass": "org.dbpedia.lookup.Main",
             "projectName": "lookup",
-            "args": "--index ./index -c ./examples/ontology-files.yml"
-        },
-        {
-            "type": "java",
-            "name": "Launch Lookup Server without config",
-            "request": "launch",
-            "mainClass": "org.dbpedia.lookup.Main",
-            "projectName": "lookup",
-            "args": "--index ./index"
+            "args": "--data ./data"
         }
     ]
 }

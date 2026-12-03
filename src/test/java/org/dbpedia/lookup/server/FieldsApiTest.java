@@ -244,4 +244,29 @@ public class FieldsApiTest {
         assertNotNull(allowed);
         assertTrue(allowed, allowed.contains("PUT") && allowed.contains("DELETE"));
     }
+
+    @Test
+    public void ifMatchPreventsLostUpdates() throws Exception {
+        String etag = lookup.get("/api/config/fields/label").headers().firstValue("ETag").orElseThrow();
+        String first = LABEL.replace("\"weight\":10", "\"weight\":3");
+        String second = LABEL.replace("\"weight\":10", "\"weight\":5");
+
+        // Both clients read the same version; the first write wins, the second gets 412
+        assertEquals(200, lookup.putIfMatch("/api/config/fields/label", first, etag).statusCode());
+        HttpResponse<String> stale = lookup.putIfMatch("/api/config/fields/label", second, etag);
+
+        assertEquals(stale.body(), 412, stale.statusCode());
+        assertEquals(3, json(lookup.get("/api/config/fields/label")).get("search").get("weight").asInt());
+    }
+
+    @Test
+    public void ifMatchWithTheCurrentETagOrStarSucceeds() throws Exception {
+        HttpResponse<String> read = lookup.get("/api/config/fields/label");
+        String etag = read.headers().firstValue("ETag").orElseThrow();
+
+        HttpResponse<String> updated = lookup.putIfMatch("/api/config/fields/label", LABEL, etag);
+        assertEquals(200, updated.statusCode());
+        assertEquals(200, lookup.putIfMatch("/api/config/fields/label", LABEL, "*").statusCode());
+        assertEquals(412, lookup.putIfMatch("/api/config/dataSource", ConfigApiTest.SPARQL, "*").statusCode());
+    }
 }

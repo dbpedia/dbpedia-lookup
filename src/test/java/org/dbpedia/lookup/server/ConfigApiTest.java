@@ -124,7 +124,7 @@ public class ConfigApiTest {
 
         assertEquals(200, response.statusCode());
         assertTrue(response.body(), json(response).get("warnings").toString().contains("indexPath"));
-        assertTrue(lookup.server.getIndex().getPath().toString().contains("lookup-index"));
+        assertTrue(lookup.server.getIndex().getPath().toString().contains("lookup-data"));
     }
 
     @Test

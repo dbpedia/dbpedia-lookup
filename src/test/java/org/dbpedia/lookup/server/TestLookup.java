@@ -19,23 +19,27 @@ import org.dbpedia.lookup.config.Json;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * A Lookup server running in the test JVM on a free port, with a temporary index, and a small
- * HTTP client for it.
+ * A Lookup server running in the test JVM on a free port, with a temporary data directory
+ * (config.yml and index), and a small HTTP client for it.
  */
 public class TestLookup implements AutoCloseable {
 
     private static final HttpClient CLIENT = HttpClient.newHttpClient();
 
-    public final Path indexPath;
+    public final Path dataPath;
 
     public final LookupServer server;
 
     public final String base;
 
-    private TestLookup(Path indexPath, StartupOptions options) throws Exception {
-        this.indexPath = indexPath;
+    private TestLookup(Path dataPath, StartupOptions options) throws Exception {
+        this.dataPath = dataPath;
         options.setPort(0);
-        options.setIndexPath(indexPath.toString());
+        options.setDataPath(dataPath.toString());
+        if (!options.hasIndexPath()) {
+            // Keep the index in the temporary directory even if a 1.x file names an indexPath
+            options.setIndexPath(dataPath.resolve(StartupOptions.INDEX_DIRECTORY).toString());
+        }
         this.server = new LookupServer(options);
         this.server.start();
         this.base = "http://localhost:" + server.getPort();
@@ -46,17 +50,28 @@ public class TestLookup implements AutoCloseable {
     }
 
     public static TestLookup start(StartupOptions options) throws Exception {
-        return new TestLookup(Files.createTempDirectory("lookup-index"), options);
+        return new TestLookup(Files.createTempDirectory("lookup-data"), options);
     }
 
-    /** Starts a server on an existing index directory, e.g. after a restart. */
-    public static TestLookup start(Path indexPath, StartupOptions options) throws Exception {
-        return new TestLookup(indexPath, options);
+    /** Starts a server on an existing data directory, e.g. after a restart. */
+    public static TestLookup start(Path dataPath, StartupOptions options) throws Exception {
+        return new TestLookup(dataPath, options);
+    }
+
+    /** The configuration file in the data directory. */
+    public Path configFile() {
+        return dataPath.resolve(StartupOptions.CONFIG_FILE);
     }
 
     public TestLookup restart() throws Exception {
         server.stop();
-        return start(indexPath, new StartupOptions());
+        return start(dataPath, new StartupOptions());
+    }
+
+    /** PUT with an If-Match header. */
+    public HttpResponse<String> putIfMatch(String path, String json, String etag) throws IOException, InterruptedException {
+        return send(builder(path, "Content-Type", "application/json", "If-Match", etag)
+                .PUT(HttpRequest.BodyPublishers.ofString(json)).build());
     }
 
     @Override

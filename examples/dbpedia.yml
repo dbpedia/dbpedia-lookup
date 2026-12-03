@@ -1,7 +1,8 @@
 # Lookup configuration for a search over DBpedia resources, read from the public DBpedia
-# SPARQL endpoint. Start Lookup with it on a new index:
+# SPARQL endpoint. Start Lookup with it:
 #
-#   java -jar lookup.jar --index ./index -c examples/dbpedia.yml
+#   mkdir -p data && cp examples/dbpedia.yml data/config.yml
+#   java -jar lookup.jar --data ./data
 #
 # The file only sets up an empty index. Fill it per resource, for example:
 #

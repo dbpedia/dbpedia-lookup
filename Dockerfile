@@ -20,7 +20,7 @@ COPY --from=build /lookup.jar /lookup.jar
 FROM eclipse-temurin:21-jre
 EXPOSE 8082
 COPY --from=build /lookup.jar /opt/app/lookup.jar
-# Without arguments Lookup starts with an empty configuration; configure it over the API
-# (GET /api describes it) or pass -c with an initial configuration. Mount /index to keep
-# the index and its configuration.
-CMD [ "java", "-jar", "/opt/app/lookup.jar", "--index", "/index" ]
+# Lookup keeps its configuration (config.yml) and the index in /data: mount a directory there.
+# Without a config.yml it starts empty; configure it over the API (GET /api describes it) or
+# put a config.yml into the directory, e.g. a copy of one of the examples.
+CMD [ "java", "-jar", "/opt/app/lookup.jar", "--data", "/data" ]

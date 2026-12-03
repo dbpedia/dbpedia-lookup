@@ -102,16 +102,27 @@ public class ConfigurationStoreTest {
     }
 
     @Test
-    public void listenersSeeEveryChange() {
+    public void persistenceSeesEveryChange() {
         ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
         String[] last = new String[1];
-        store.addListener(configuration -> last[0] = Json.etag(configuration.toDocument()));
+        store.setPersistence(configuration -> last[0] = Json.etag(configuration.toDocument()));
 
         store.createField(field("label", 1));
         String afterCreate = last[0];
         store.setSearch(new SearchSettings());
         assertNotEquals(null, afterCreate);
         assertEquals(Json.etag(store.get().toDocument()), last[0]);
+    }
+
+    @Test
+    public void failedPersistenceKeepsThePreviousConfiguration() {
+        ConfigurationStore store = new ConfigurationStore(LookupConfiguration.empty());
+        store.setPersistence(configuration -> {
+            throw new java.io.IOException("disk full");
+        });
+
+        assertStatus(500, () -> store.createField(field("label", 1)));
+        assertEquals(0, store.get().getFields().size());
     }
 
     private static void assertStatus(int status, Runnable action) {

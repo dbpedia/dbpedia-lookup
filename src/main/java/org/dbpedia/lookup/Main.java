@@ -14,7 +14,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Starts Lookup: an HTTP server with the search, configuration and index API. All options are
- * optional; without any, Lookup starts with an empty configuration and the index in ./index.
+ * optional; without any, Lookup uses ./data for config.yml and the index.
  */
 public class Main {
 
@@ -33,8 +33,8 @@ public class Main {
         Options options = new Options();
         options.addOption(Option.builder("p").longOpt("port").hasArg().argName("port")
                 .desc("HTTP port (default " + StartupOptions.DEFAULT_PORT + ")").build());
-        options.addOption(Option.builder().longOpt("index").hasArg().argName("path")
-                .desc("Index directory (default " + StartupOptions.DEFAULT_INDEX + ")").build());
+        options.addOption(Option.builder().longOpt("data").hasArg().argName("dir")
+                .desc("Data directory with config.yml and the index (default " + StartupOptions.DEFAULT_DATA + ")").build());
         options.addOption(Option.builder().longOpt("max-buffered-docs").hasArg().argName("n")
                 .desc("Flush the index writer after n buffered documents (default: Lucene's)").build());
         options.addOption(Option.builder().longOpt("log-interval").hasArg().argName("n")
@@ -42,7 +42,7 @@ public class Main {
         options.addOption(Option.builder().longOpt("format-template").hasArg().argName("file")
                 .desc("XSLT template applied to XML search results").build());
         options.addOption(Option.builder("c").longOpt("config").hasArg().argName("file")
-                .desc("Initial configuration (dataSource, search, fields) for an index without one; "
+                .desc("DEPRECATED: copied to config.yml in the data directory if there is none yet; "
                         + "a Lookup 1.x config is translated").build());
         options.addOption(Option.builder("h").longOpt("home").hasArg().argName("dir")
                 .desc("Directory with static files (index.html) served at /").build());
@@ -55,7 +55,7 @@ public class Main {
         CommandLine cmd = new DefaultParser().parse(options(), args);
         StartupOptions result = new StartupOptions();
         result.setPort(integer(cmd, "port"));
-        result.setIndexPath(cmd.getOptionValue("index"));
+        result.setDataPath(cmd.getOptionValue("data"));
         result.setMaxBufferedDocs(integer(cmd, "max-buffered-docs"));
         result.setLogInterval(integer(cmd, "log-interval"));
         result.setFormatTemplate(cmd.getOptionValue("format-template"));
@@ -98,7 +98,7 @@ public class Main {
         try {
             server.start();
         } catch (ConfigurationException e) {
-            logger.error("Cannot start: " + options.getConfigFile() + " is invalid");
+            logger.error("Cannot start: " + server.getConfigSource() + " is invalid");
             for (String error : e.getResult().getErrors()) {
                 logger.error("  " + error);
             }

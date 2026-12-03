@@ -1,7 +1,8 @@
 # Index the files of a Databus collection: each run downloads them and loads them into a
 # TDB2 database at tdbPath (cleared first), then runs the queries against it.
 #
-#   java -jar lookup.jar --index ./index -c examples/databus-collection.yml
+#   mkdir -p data && cp examples/databus-collection.yml data/config.yml
+#   java -jar lookup.jar --data ./data
 #   curl -X POST http://localhost:8082/api/index/rebuild
 
 dataSource:

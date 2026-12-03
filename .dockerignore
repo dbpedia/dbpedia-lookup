@@ -10,3 +10,4 @@ doc
 examples/*
 !examples/*.yml
 !examples/indexing
+data

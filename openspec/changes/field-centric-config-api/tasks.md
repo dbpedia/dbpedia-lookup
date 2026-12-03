@@ -55,11 +55,11 @@ All tests are JUnit 4 in `src/test/java` and run with `docker buildx build --tar
 
 ## 5. Startup and persistence
 
-- [x] 5.1 Store the configuration in the Lucene commit data on change (commit at once when idle, otherwise via the running operation's final commit) and keep it across `deleteAll()`; verify tests "Restart keeps the configuration", "Configuration without documents" and "Clear keeps the configuration across restarts"
-- [x] 5.2 Rework `Main` options: optional `-c` with the new format (`dataSource`, `search`, `fields`), `-p`, `--index` (default `./index`), `--max-buffered-docs`, `--log-interval`, `--format-template`; read stored configuration first; verify tests "Plain start", "Initial configuration for a new index", "Stored configuration wins" and "Invalid file"
+- [x] 5.1 Store the configuration in `config.yml` in the data directory: read it at startup, write every change atomically before the request returns (500 and no change if writing fails), serialize writes and support optional `If-Match` (412); verify tests "Restart keeps the configuration", "Changes are written to the file", "File edited while stopped", "Write fails", "Clear keeps the configuration across restarts", "Lost update prevented" and "Current ETag"
+  - Result: first implemented with the Lucene commit data, then moved to `config.yml` (design section 4).
+- [x] 5.2 Rework `Main` options: `-p`, `--data` (default `./data`), `--max-buffered-docs`, `--log-interval`, `--format-template`, deprecated `-c` (copied to `config.yml` if there is none); verify tests "Plain start", "File in the data directory", "Copied to the data directory", "Configuration file wins" and "Invalid file"
 - [x] 5.3 Detect a 1.x config in `-c` by `lookupFields` and translate it (fields without queries, weight 0 when omitted, settings, startup options, deprecation warning), and verify tests "Existing installation starts" and "Old config keeps its search behaviour" with `examples/config.yml`
-- [x] 5.4 Change the Dockerfile default command to `java -jar /opt/app/lookup.jar --index /index` and verify the image starts without a mount, and still starts with `-c /resources/config.yml` and a mounted 1.x file
-  - Result: verified in 6.1 (container without command uses `/index`; `-c /resources/config.yml` with mounted 1.x file starts).
+- [x] 5.4 Change the Dockerfile default command to `java -jar /opt/app/lookup.jar --data /data` and verify the image starts without a mount, writes `config.yml` to a mounted `/data`, and still starts with `-c /resources/config.yml` and a mounted 1.x file
 - [x] 5.5 Remove dead code (`configpath` init parameter, `IndexConfig`/`IndexField` as API format, commented constructors and `purge` in `LuceneIndexWriter`) and verify the build and all tests pass
 - [x] 5.6 Update `README.md` for starting without a config, the new options and the endpoints (pointing to `GET /api` as the reference), and verify the quick-start commands run as written
 

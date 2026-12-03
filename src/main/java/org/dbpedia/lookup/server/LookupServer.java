@@ -1,5 +1,7 @@
 package org.dbpedia.lookup.server;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -7,7 +9,6 @@ import java.util.List;
 import java.util.EnumSet;
 
 import org.dbpedia.lookup.Main;
-import org.dbpedia.lookup.config.ConfigurationDocument;
 import org.dbpedia.lookup.config.ConfigurationStore;
 import org.dbpedia.lookup.config.LookupConfiguration;
 import org.dbpedia.lookup.indexer.LookupIndex;
@@ -27,8 +28,9 @@ import org.slf4j.LoggerFactory;
 import jakarta.servlet.DispatcherType;
 
 /**
- * Builds and runs a Lookup instance: opens the index, loads the configuration (stored with the
- * index, else from the {@code -c} file, else empty), and serves the HTTP API with Jetty.
+ * Builds and runs a Lookup instance: loads the configuration ({@code config.yml} in the data
+ * directory, else the deprecated {@code -c} file, else empty), opens the index, and serves the
+ * HTTP API with Jetty. Every change over the API is written back to {@code config.yml}.
  */
 public class LookupServer {
 
@@ -50,6 +52,8 @@ public class LookupServer {
 
     private ConfigurationStore store;
 
+    private String configSource;
+
     private LookupIndex index;
 
     private Server server;
@@ -65,37 +69,48 @@ public class LookupServer {
     public void start() throws Exception {
         logger.info("DBpedia Lookup " + Main.getVersion());
 
+        Path configPath = options.getConfigPath().toAbsolutePath().normalize();
         ConfigFile file = null;
-        if (options.getConfigFile() != null) {
-            file = ConfigFile.read(options.getConfigFile());
-            if (file.isLegacy()) {
-                logger.warn("DEPRECATED: " + options.getConfigFile() + " is a Lookup 1.x config. It is translated "
-                        + "(fields without queries, search settings, startup options). Move to the current format "
-                        + "with dataSource, search and fields, see doc/server.md.");
+        boolean seed = false;
+        if (Files.exists(configPath)) {
+            configSource = configPath.toString();
+            file = ConfigFile.read(configSource);
+            if (options.getConfigFile() != null) {
+                logger.warn("DEPRECATED: -c " + options.getConfigFile() + " is ignored because " + configPath
+                        + " exists. Lookup reads its configuration from the data directory (--data).");
             }
+        } else if (options.getConfigFile() != null) {
+            configSource = options.getConfigFile();
+            file = ConfigFile.read(configSource);
+            seed = true;
+            logger.warn("DEPRECATED: -c will be removed. The configuration from " + configSource
+                    + " is copied to " + configPath + "; from now on Lookup reads and writes that file.");
+        }
+        if (file != null && file.isLegacy()) {
+            logger.warn("DEPRECATED: " + configSource + " is a Lookup 1.x config. It is translated "
+                    + "(fields without queries, search settings, startup options). Move to the current format "
+                    + "with dataSource, search and fields, see doc/server.md.");
+        }
+        if (file != null) {
             file.applyLegacyOptions(options);
         }
 
         store = new ConfigurationStore(LookupConfiguration.empty());
+        if (file != null) {
+            store.replace(file.getDocument());
+            logger.info("Using the configuration from " + configSource + " (" + file.getDocument().getFields().size()
+                    + " fields)");
+        } else {
+            logger.info("No configuration file at " + configPath + " yet: no fields and default settings. "
+                    + "It is written on the first change over the API.");
+        }
+        if (seed) {
+            ConfigFile.write(configPath, store.get());
+        }
+        store.setPersistence(configuration -> ConfigFile.write(configPath, configuration));
+
         index = new LookupIndex(Paths.get(options.getIndexPath()), options.getMaxBufferedDocs(), store::get);
         logger.info("Index at " + index.getPath());
-
-        ConfigurationDocument stored = index.readStoredConfiguration();
-        if (stored != null) {
-            store.replace(stored);
-            logger.info("Using the configuration stored with the index (" + stored.getFields().size() + " fields)");
-            if (file != null) {
-                logger.info("Ignoring " + options.getConfigFile() + ": the index already holds a configuration");
-            }
-        } else if (file != null) {
-            store.replace(file.getDocument());
-            index.storeConfiguration(store.get());
-            logger.info("Using the configuration from " + options.getConfigFile() + " ("
-                    + file.getDocument().getFields().size() + " fields)");
-        } else {
-            logger.info("No configuration yet: no fields and default settings");
-        }
-        store.addListener(index::storeConfiguration);
 
         LookupSearcher searcher = new LookupSearcher(index);
         LookupIndexer indexer = new LookupIndexer(index, options.getLogInterval());
@@ -115,7 +130,7 @@ public class LookupServer {
         cors.setInitParameter(CrossOriginFilter.ACCESS_CONTROL_ALLOW_ORIGIN_HEADER, "*");
         cors.setInitParameter(CrossOriginFilter.ALLOWED_METHODS_PARAM, "GET,POST,PUT,DELETE,HEAD");
         cors.setInitParameter(CrossOriginFilter.ALLOWED_HEADERS_PARAM,
-                "X-Requested-With,Content-Type,Accept,Origin,If-None-Match");
+                "X-Requested-With,Content-Type,Accept,Origin,If-None-Match,If-Match");
         cors.setInitParameter(CrossOriginFilter.EXPOSED_HEADERS_PARAM, "ETag,Location,Link");
 
         context.addFilter(ServiceDescriptionLinkFilter.class, "/api/*", EnumSet.of(DispatcherType.REQUEST));
@@ -166,6 +181,11 @@ public class LookupServer {
     /** The API endpoints the servlets serve, as path templates, e.g. {@code /api/config/fields/{name}}. */
     public List<String> getEndpoints() {
         return new ArrayList<>(endpoints);
+    }
+
+    /** The configuration file read at startup, or null if there was none. */
+    public String getConfigSource() {
+        return configSource;
     }
 
     public ConfigurationStore getStore() {

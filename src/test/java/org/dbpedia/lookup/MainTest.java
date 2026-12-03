@@ -19,7 +19,8 @@ public class MainTest {
         StartupOptions options = Main.parse(new String[0]);
 
         assertEquals(8082, options.getPort());
-        assertEquals("./index", options.getIndexPath());
+        assertEquals("./data", options.getDataPath());
+        assertEquals(java.nio.file.Paths.get("./data", "index").toString(), options.getIndexPath());
         assertEquals(0, options.getMaxBufferedDocs());
         assertEquals(0, options.getLogInterval());
         assertNull(options.getConfigFile());
@@ -28,11 +29,11 @@ public class MainTest {
 
     @Test
     public void allOptions() throws Exception {
-        StartupOptions options = Main.parse(new String[] { "-p", "9000", "--index", "/index", "--max-buffered-docs",
+        StartupOptions options = Main.parse(new String[] { "-p", "9000", "--data", "/data", "--max-buffered-docs",
                 "100000", "--log-interval", "50", "--format-template", "t.xsl", "-c", "lookup.yml", "-h", "/www" });
 
         assertEquals(9000, options.getPort());
-        assertEquals("/index", options.getIndexPath());
+        assertEquals("/data", options.getDataPath());
         assertEquals(100000, options.getMaxBufferedDocs());
         assertEquals(50, options.getLogInterval());
         assertEquals("t.xsl", options.getFormatTemplate());

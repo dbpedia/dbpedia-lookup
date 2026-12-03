@@ -16,11 +16,11 @@ A Lucene index can be understood as a collection of documents. Each document has
 
 ## Quick start
 
-Start Lookup (no config needed; the index and its configuration live in `./index`):
+Start Lookup (no config needed; its configuration file and index live in `./data`):
 
 ```
-docker run -p 8082:8082 -v $(pwd)/index:/index ghcr.io/dbpedia/lookup:latest
-# or: java -jar lookup.jar --index ./index
+docker run -p 8082:8082 -v $(pwd)/data:/data ghcr.io/dbpedia/lookup:latest
+# or: java -jar lookup.jar
 ```
 
 Open [http://localhost:8082/api](http://localhost:8082/api) in a browser for the interactive API
@@ -47,10 +47,10 @@ curl -X POST http://localhost:8082/api/index/run   --data-urlencode "values=http
 curl "http://localhost:8082/api/search?query=Ber"
 ```
 
-Instead of steps 1 and 2 you can pass an initial configuration file, for example
-`-c examples/dbpedia.yml` (with Docker: mount `./examples` at `/resources` and add
-`-c /resources/dbpedia.yml`). The [examples folder](./examples) has configurations for DBpedia,
-Wikidata, local RDF files and Databus collections.
+Every change is written to `data/config.yml`, which Lookup reads at the next start. Instead of
+steps 1 and 2 you can start with a configuration file: copy an example before starting, for
+example `cp examples/dbpedia.yml data/config.yml`. The [examples folder](./examples) has
+configurations for DBpedia, Wikidata, local RDF files and Databus collections.
 
 The configuration endpoints are not authenticated: expose only `/api/search` publicly.
 
@@ -60,9 +60,10 @@ The configuration endpoints are not authenticated: expose only `/api/search` pub
 * [Server](./doc/server.md): starting, options, fields, settings, searching, 1.x config files
 * [Indexing](./doc/indexing.md): field queries, `#VALUES#`, runs, the run report, migrating 1.x index requests
 
-Upgrading from 1.x: an existing `-c config.yml` still works (it is translated, with a
-deprecation warning). The Docker image now starts without a config and keeps its index at
-`/index`; to keep using a mounted 1.x config, pass `-c /resources/config.yml` as the command.
+Upgrading from 1.x: an existing `-c config.yml` still works (it is translated and copied to
+`data/config.yml`, with a deprecation warning). The Docker image now keeps configuration and
+index in `/data`; to keep using a mounted 1.x config, pass `-c /resources/config.yml` as the
+command.
 Index requests no longer carry a `config`; see [migrating](./doc/indexing.md#migrating-from-lookup-1x).
 
 ## Discussion

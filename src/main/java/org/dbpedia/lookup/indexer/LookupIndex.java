@@ -4,8 +4,6 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
@@ -15,16 +13,14 @@ import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.SearcherManager;
 import org.apache.lucene.store.FSDirectory;
-import org.dbpedia.lookup.config.ConfigurationDocument;
-import org.dbpedia.lookup.config.Json;
 import org.dbpedia.lookup.config.LookupConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * The Lucene index and everything that has to stay consistent with it: the one index writer,
- * the searchers that read it, the lock that serializes index operations, and the configuration
- * stored in the commit data.
+ * the searchers that read it, and the lock that serializes index operations. The configuration
+ * is not stored here but in the configuration file next to the index.
  *
  * <p>
  * Index operations (run, delete, clear, rebuild) run one at a time under {@link #exclusive}.
@@ -34,14 +30,6 @@ import org.slf4j.LoggerFactory;
 public class LookupIndex implements Closeable {
 
     private static final Logger logger = LoggerFactory.getLogger(LookupIndex.class);
-
-    /** Key of the configuration in the Lucene commit data. */
-    public static final String COMMIT_KEY_CONFIGURATION = "lookup.configuration";
-
-    /** Format version of the stored configuration. */
-    public static final String COMMIT_KEY_FORMAT = "lookup.configuration.format";
-
-    private static final String FORMAT_VERSION = "1";
 
     private final Path path;
 
@@ -64,7 +52,7 @@ public class LookupIndex implements Closeable {
      * @param current         supplies the current configuration, used outside index operations
      */
     public LookupIndex(Path path, int maxBufferedDocs, Supplier<LookupConfiguration> current) throws IOException {
-        this.path = path.toAbsolutePath();
+        this.path = path.toAbsolutePath().normalize();
         Files.createDirectories(this.path);
         this.directory = FSDirectory.open(this.path);
 
@@ -138,43 +126,6 @@ public class LookupIndex implements Closeable {
     /** Makes the searchers see the latest written state. */
     public void refresh() throws IOException {
         searchers.maybeRefreshBlocking();
-    }
-
-    /** The configuration stored with the last commit, or null if there is none. */
-    public ConfigurationDocument readStoredConfiguration() throws IOException {
-        Iterable<Map.Entry<String, String>> data = writer.getLiveCommitData();
-        if (data == null) {
-            return null;
-        }
-        for (Map.Entry<String, String> entry : data) {
-            if (COMMIT_KEY_CONFIGURATION.equals(entry.getKey())) {
-                return Json.readYaml(entry.getValue(), ConfigurationDocument.class);
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Stores the configuration with the index. If no index operation is running it is committed
-     * right away; otherwise the running operation's final commit stores it.
-     */
-    public synchronized void storeConfiguration(LookupConfiguration configuration) {
-        Map<String, String> data = new HashMap<>();
-        data.put(COMMIT_KEY_CONFIGURATION, Json.canonical(configuration.toDocument()));
-        data.put(COMMIT_KEY_FORMAT, FORMAT_VERSION);
-        writer.setLiveCommitData(data.entrySet(), true);
-
-        if (lock.tryLock()) {
-            try {
-                commit();
-            } catch (IOException e) {
-                logger.error("Failed to store the configuration with the index", e);
-            } finally {
-                lock.unlock();
-            }
-        } else {
-            logger.info("An index operation is running; the configuration is stored with its final commit");
-        }
     }
 
     @Override

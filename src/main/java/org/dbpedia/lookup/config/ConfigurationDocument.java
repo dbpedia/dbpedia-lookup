@@ -7,8 +7,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 /**
- * The serialized form of a whole configuration: the {@code -c} startup file and the copy
- * stored with the index. All keys are optional.
+ * The serialized form of a whole configuration: the configuration file ({@code config.yml})
+ * and the response of {@code GET /api/config}. All keys are optional.
  */
 @JsonPropertyOrder({ "dataSource", "search", "fields" })
 public class ConfigurationDocument {

@@ -60,7 +60,10 @@ public class FieldsServlet extends HttpServlet {
         }
         try {
             FieldDefinition field = read(req);
-            ValidationResult result = store.createField(field);
+            ValidationResult result = store.atomically(() -> {
+                Http.requireMatch(req, store.get().getFields());
+                return store.createField(field);
+            });
             resp.setHeader("Location", "/api/config/fields/" + field.getName());
             respond(resp, HttpServletResponse.SC_CREATED, field.getName(), result);
         } catch (ConfigurationException e) {
@@ -76,7 +79,11 @@ public class FieldsServlet extends HttpServlet {
             return;
         }
         try {
-            ValidationResult result = store.updateField(name, read(req));
+            FieldDefinition field = read(req);
+            ValidationResult result = store.atomically(() -> {
+                Http.requireMatch(req, store.get().getField(name));
+                return store.updateField(name, field);
+            });
             respond(resp, HttpServletResponse.SC_OK, name, result);
         } catch (ConfigurationException e) {
             Http.error(resp, e);
@@ -91,7 +98,11 @@ public class FieldsServlet extends HttpServlet {
             return;
         }
         try {
-            store.deleteField(name);
+            store.atomically(() -> {
+                Http.requireMatch(req, store.get().getField(name));
+                store.deleteField(name);
+                return null;
+            });
             resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
         } catch (ConfigurationException e) {
             Http.error(resp, e);

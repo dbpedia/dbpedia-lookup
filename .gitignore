@@ -58,3 +58,6 @@ logs
 tdb
 # Release jar output (docker buildx build --target jar)
 dist/
+
+# Lookup data directory (config.yml and index)
+/data/

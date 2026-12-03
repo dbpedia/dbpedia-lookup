@@ -144,7 +144,8 @@ With [examples/ontology-files.yml](../examples/ontology-files.yml), which reads 
 `examples/indexing/data` into memory:
 
 ```
-java -jar lookup.jar --index ./index -c examples/ontology-files.yml
+mkdir -p data && cp examples/ontology-files.yml data/config.yml
+java -jar lookup.jar --data ./data
 curl -X POST http://localhost:8082/api/index/rebuild
 curl "http://localhost:8082/api/search?query=biogas"
 ```
@@ -172,4 +173,9 @@ It now lives in the Lookup configuration:
 
 Set the data source with `PUT /api/config/dataSource`, add queries to the fields with
 `PUT /api/config/fields/{name}` (or create them with `POST /api/config/fields`), then send index requests
-with only `values` and `fields`.
+with only `values` and `fields`. Alternatively, write the data source and the fields with their
+queries into `config.yml` in the data directory while Lookup is stopped.
+
+A 1.x server config passed with `-c` is copied (translated) to `config.yml` in the data
+directory on the first start; after that, `config.yml` is the configuration and `-c` is ignored.
+With Docker, mount a directory at `/data` to keep it.

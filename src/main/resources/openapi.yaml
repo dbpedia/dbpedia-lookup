@@ -20,6 +20,10 @@ info:
        and write documents. Only index operations change the index.
     4. **Search** (`/api/search`) queries the defined fields.
 
+    The configuration is kept in `config.yml` in the data directory: Lookup reads it at
+    startup and writes every change made over this API back to it, so the file and the
+    running server always agree.
+
     Changing fields or settings only changes the configuration: nothing is indexed, removed
     or marked. Search defaults apply from the next search request; `type` and `queries` apply
     to index runs started after the change. To apply new queries to existing documents, start
@@ -270,6 +274,8 @@ paths:
         fill the new field, start an index run (`runIndex` with `fields=<name>`, or
         `rebuildIndex`). Queries are validated; a query without `#VALUES#` is accepted with a
         warning, because index runs for single documents cannot restrict it.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -296,6 +302,10 @@ paths:
                   queries:
                     - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . FILTER(lang(?name) = 'en') #VALUES# }"
       responses:
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '500':
+          $ref: '#/components/responses/NotStored'
         '201':
           description: The field was created. `Location` points to it.
           headers:
@@ -411,6 +421,8 @@ paths:
         The change applies to later searches (search defaults, from the next request) and to
         later index runs (`type`, `queries`). The index is not changed: documents keep their
         current values until an index run replaces them.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -439,6 +451,10 @@ paths:
                     weight: 2
                     queryByDefault: true
       responses:
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '500':
+          $ref: '#/components/responses/NotStored'
         '200':
           description: The field was replaced.
           headers:
@@ -493,7 +509,13 @@ paths:
         searched and index runs no longer fill it. The index is not changed: its stored values
         stay in the documents until they are reindexed (`runIndex` without `fields`, or
         `rebuildIndex`).
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
       responses:
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '500':
+          $ref: '#/components/responses/NotStored'
         '204':
           description: The field was removed.
         '404':
@@ -506,9 +528,8 @@ paths:
       summary: Get the whole configuration.
       description: |
         Returns the whole configuration with an `ETag`: the `dataSource` (null until one is
-        set), the `search` settings and the `fields`. The structure is the same as that of a
-        configuration file given with `-c` at startup, so the response can be saved and used to
-        set up another Lookup. Changes nothing. Each part is changed on its own with
+        set), the `search` settings and the `fields`. This is the content of `config.yml` in the
+        data directory, so the response can be saved as `config.yml` to set up another Lookup. Changes nothing. Each part is changed on its own with
         `updateDataSource`, `updateSearchSettings` and the field operations.
       responses:
         '200':
@@ -600,6 +621,8 @@ paths:
         Replaces the `dataSource` block (JSON or YAML). Applies to index runs started after the
         change; nothing is indexed now and the `search` block is unchanged. The index location
         is a startup option: an `indexPath` in the body is ignored with a warning.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -623,6 +646,10 @@ paths:
                   mode: sparql
                   sparqlEndpoint: https://dbpedia.org/sparql
       responses:
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '500':
+          $ref: '#/components/responses/NotStored'
         '200':
           description: The data source was set.
           headers:
@@ -644,7 +671,7 @@ paths:
                     dataSource:
                       mode: sparql
                       sparqlEndpoint: https://dbpedia.org/sparql
-                    warnings: ["dataSource.indexPath: ignored, the index location is set at startup (--index)"]
+                    warnings: ["dataSource.indexPath: ignored, the index lives in the data directory (--data)"]
         '400':
           description: The block is invalid. The previous data source stays active.
           content:
@@ -684,6 +711,8 @@ paths:
         Replaces the `search` block (JSON or YAML); omitted values are reset to their defaults.
         Applies from the next search request. The index and the `dataSource` block are
         unchanged.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -705,6 +734,10 @@ paths:
                   maxResults: 20
                   maxResultsCap: 100
       responses:
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '500':
+          $ref: '#/components/responses/NotStored'
         '200':
           description: The search settings were replaced.
           headers:
@@ -918,11 +951,24 @@ paths:
 components:
   headers:
     ETag:
-      description: Hash over a canonical form of the returned configuration; equal definitions give equal ETags, also after a restart.
+      description: Hash over a canonical form of the returned configuration; equal definitions give equal ETags, also after a restart. Send it back in `If-Match` to make sure a change does not overwrite one you have not seen.
       schema:
         type: string
 
   parameters:
+    IfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: |
+        Optional protection against lost updates: the `ETag` of the resource as you read it
+        (for `createField`, the `ETag` of `listFields`). If the resource has changed since, the
+        request fails with 412 and nothing is changed; read it again and apply your change to
+        the current version. `*` only requires that the resource exists. Without the header the
+        change is always applied.
+      schema:
+        type: string
+      example: '"3f2a9c..."'
     FieldName:
       name: name
       in: path
@@ -1067,6 +1113,28 @@ components:
             badRange:
               value:
                 errors: ["Invalid numeric range: abc"]
+                warnings: []
+    PreconditionFailed:
+      description: '`If-Match` does not match the current `ETag`: someone else changed the resource since you read it. Nothing was changed.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            changed:
+              value:
+                errors: ["If-Match: the resource has changed since it was read (its ETag is different); read it again and apply your change to the current version"]
+                warnings: []
+    NotStored:
+      description: The configuration file could not be written (e.g. the disk is full or the data directory is read-only). Nothing was changed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            notStored:
+              value:
+                errors: ["the configuration could not be stored, nothing was changed: java.nio.file.AccessDeniedException: /data/config.yml"]
                 warnings: []
     FieldNotFound:
       description: No field with this name is defined.
@@ -1447,7 +1515,7 @@ components:
 
     Configuration:
       type: object
-      description: The whole configuration, in the structure of a configuration file given with `-c`.
+      description: The whole configuration, as in `config.yml` in the data directory.
       required: [dataSource, search, fields]
       additionalProperties: false
       properties:

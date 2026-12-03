@@ -1,6 +1,7 @@
 # People from Wikidata with name, birth date (type time) and birth place (type geo).
 #
-#   java -jar lookup.jar --index ./index -c examples/wikidata-people.yml
+#   mkdir -p data && cp examples/wikidata-people.yml data/config.yml
+#   java -jar lookup.jar --data ./data
 #   curl -X POST http://localhost:8082/api/index/rebuild
 #
 # The location query has no #VALUES#: it cannot be restricted to single documents, so

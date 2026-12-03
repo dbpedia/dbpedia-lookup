@@ -46,19 +46,15 @@ Validation collects all errors of a request and returns them in one 400 body (`{
 
 The `ETag` is the hex SHA-256 of the configuration serialized as JSON with sorted keys and all defaults filled in (Jackson `ORDER_MAP_ENTRIES_BY_KEYS`, `SORT_PROPERTIES_ALPHABETICALLY`). Filling defaults first means an omitted value and an explicit default give the same `ETag`. Fields are sorted by name for the field-set `ETag`; query lists keep their order, because positions are part of the report.
 
-### 4. Persistence in the Lucene commit data
+### 4. Persistence in a configuration file
 
-The canonical JSON of fields and settings is stored in the commit user data (`IndexWriter.setLiveCommitData`, key `lookup.configuration`, with a format version). At startup Lookup reads it with `SegmentInfos.readLatestCommit(directory).getUserData()` if the directory holds a commit.
+The configuration lives in `config.yml` in the data directory (`--data`, default `./data`), next to the index directory `index/`. The file is the source of truth: Lookup reads it at startup, and every change over the API is written back to it before the request returns. The file and the API are two equal ways to change the configuration; a hand edit takes effect at the next start.
 
-When a configuration change arrives:
+When a configuration change arrives, `ConfigurationStore` (all writes `synchronized`) validates it, writes the new configuration to the file and only then swaps the in-memory snapshot. If writing fails, the request fails with 500 and the previous configuration stays active, so memory and file never disagree. The file is written to a temporary file in the same directory and moved over `config.yml` with `ATOMIC_MOVE`; where the target cannot be replaced (a single file bind-mounted into a container), it is overwritten in place with a warning. Index operations do not touch the file, so a change during a long run is durable immediately, and `clear` cannot lose the configuration.
 
-- it becomes active in memory immediately;
-- if no index operation is running, Lookup sets the commit data and commits right away (Lucene commits even with no document changes when the commit data changes);
-- if an index operation is running, Lookup only sets the live commit data; the operation's final commit persists it. This avoids an HTTP request waiting for a run that may take hours, and avoids a commit in the middle of a run that would make half of it durable.
+Concurrent writers: requests in one process are serialized by the store. Lost updates between clients are prevented with an optional `If-Match` (412 on a stale `ETag`), checked inside the same lock as the change. Two processes on one data directory are prevented by Lucene's `write.lock` on `index/`.
 
-`deleteAll()` (clear, rebuild) keeps the live commit data, so clearing never loses the configuration.
-
-Alternative: a sidecar file such as `index/lookup-config.json`. Simpler to read by hand, but written separately from the index, so a crash or a copied index directory can leave them out of step. Rejected for that reason.
+Alternative considered first: the Lucene commit data. It keeps index and configuration in one commit, but the configuration cannot be read, versioned or edited without the API, a file given at startup only applied to an empty index (a surprising "stored configuration wins" rule), and a change during a run was only durable at the run's end. Rejected in favour of the file. Trade-off: comments in `config.yml` are lost when Lookup rewrites it.
 
 ### 5. One analyzer that follows the snapshot
 
@@ -97,11 +93,11 @@ Alternative: reject concurrent requests with 409. Waiting matches what clients d
 
 ### 10. Startup and the old format
 
-`Main` parses `-p`, `--index` (default `./index`), `--max-buffered-docs`, `--log-interval`, `--format-template` and `-c`. Order at startup: open the index directory, read stored configuration; if none, apply the `-c` file; if neither, start with no fields and default settings. The `-c` file has the top-level keys `dataSource`, `search`, `fields`, in the same formats as the API. If it has `lookupFields` instead, it is a 1.x config and is translated.
+`Main` parses `-p`, `--data` (default `./data`), `--max-buffered-docs`, `--log-interval`, `--format-template` and the deprecated `-c`. Order at startup: read `config.yml` from the data directory; if there is none and `-c` is given, read that file and write it to `config.yml` (deprecation warning); if neither, start with no fields and default settings and write no file until the first change. Then open the index. A configuration file has the top-level keys `dataSource`, `search`, `fields`, in the same formats as the API. If it has other keys (`lookupFields`, `indexPath`, ...), it is a 1.x config and is translated.
 
 The 1.x translation maps `lookupFields` to fields without queries (copying every value, including weight 0 when omitted), the search values to the `search` block, and `indexPath`, `maxBufferedDocs`, `logInterval`, `formatTemplate` to the startup options; explicit CLI options win. `indexMode` names map as `INDEX_SPARQL_ENDPOINT` → `sparql`, `INDEX_ON_DISK` → `tdb`, `BUILD_AND_INDEX_ON_DISK` → `tdb_build`, `INDEX_IN_MEMORY` → `memory`; a 1.x search config has no data source, so the settings start without one.
 
-The Dockerfile's default command becomes `java -jar /opt/app/lookup.jar --index /index`. An existing deployment that overrides the command with `-c /resources/config.yml` keeps working.
+The Dockerfile's default command becomes `java -jar /opt/app/lookup.jar --data /data`. An existing deployment that overrides the command with `-c /resources/config.yml` keeps working: the file is copied to `/data/config.yml` (re-copied on every fresh container if `/data` is not mounted), and its `indexPath` still places the index.
 
 ### 11. OpenAPI document: hand-written, checked by tests
 
@@ -140,7 +136,7 @@ The `configpath` init parameter and the second load in `LookupSearcherServlet`, 
 
 Where the implementation refines or departs from the decisions above:
 
-- **Classes.** `Main` only parses options; `LookupServer` builds the instance (index, store, servlets). `LuceneIndexWriter` is replaced by `LookupIndexer` (validation, runs), `DocumentSession` (strip, fill, flush), `DataSourceConnection` (the four modes) and `RunReport`. `LookupIndex` owns the writer, the searchers, the lock and the commit data.
+- **Classes.** `Main` only parses options; `LookupServer` builds the instance (index, store, servlets). `LuceneIndexWriter` is replaced by `LookupIndexer` (validation, runs), `DocumentSession` (strip, fill, flush), `DataSourceConnection` (the four modes) and `RunReport`. `LookupIndex` owns the writer, the searchers and the lock; `ConfigFile` reads and writes the configuration file.
 - **Placeholder.** Queries are parsed with `#VALUES#` removed textually (decision 2 relied on it being a comment, which also holds). Values in a run must be absolute IRIs that can be written as `<...>`; others are a 400, so a value cannot inject SPARQL.
 - **Defaults.** `type` defaults to `text`. The global search defaults changed to values that find documents on a fresh instance (see the settings spec); the 1.x translation keeps the 1.x values (0 for numbers, `XML`).
 - **Reading the stored configuration** uses `IndexWriter.getLiveCommitData()` after opening the writer, instead of `SegmentInfos.readLatestCommit`.
@@ -155,7 +151,8 @@ Where the implementation refines or departs from the decisions above:
 
 ## Risks / Trade-offs
 
-- [A configuration change during a long run is only persisted at the run's end; a crash in between loses it] → The change is still active until the crash, clients compare the `ETag` after a restart, and the run report and logs say when the configuration was persisted.
+- [A hand edit of `config.yml` while Lookup runs is overwritten by the next API change] → The file header and the docs say to edit it only while Lookup is stopped.
+- [Comments in `config.yml` are lost when Lookup rewrites it] → Documented; the examples keep their comments in the repository.
 - [Refilling one field in all documents rewrites every document twice (strip, then fill)] → Acceptable for the expected index sizes; `rebuild` remains the faster path for whole-index changes and the docs say so.
 - [Fields deleted from the configuration keep their stored values, which still appear in results until reindexed] → Intended by the specs; documented, and `rebuild` cleans up.
 - [The document cache is unbounded during a run, as today; strip-then-fill with many `values` loads all of them first] → No worse than today for runs with `values`; runs without `values` go through the batched rewrite pass.
@@ -166,8 +163,8 @@ Where the implementation refines or departs from the decisions above:
 
 1. Release 1.2.0 (image `ghcr.io/dbpedia/lookup:1.2.0`, jar asset).
 2. Existing deployments with `-c` keep starting; the search behaviour from the file is active, and the log warns about the old format. Indexing with the old `config` field stops working and returns 400.
-3. To migrate: write the fields with their `queries` (each former indexer config query becomes an entry in the `queries` list of its field), then either write them into a new-format `-c` file on an empty index, or create them with `POST /api/config/fields` and set the data source with `PUT /api/config/dataSource`; then `POST /api/index/rebuild`. The config mount can be dropped once the configuration is stored in the index.
-4. Rollback: run 1.1.0 again with its config file. The Lucene index format is unchanged; 1.x ignores the commit data.
+3. To migrate: write the fields with their `queries` (each former indexer config query becomes an entry in the `queries` list of its field), then either write them into `config.yml` in the data directory, or create them with `POST /api/config/fields` and set the data source with `PUT /api/config/dataSource`; then `POST /api/index/rebuild`. The `-c` mount can be dropped once `config.yml` exists in a mounted data directory.
+4. Rollback: run 1.1.0 again with its config file. The Lucene index format is unchanged; point 1.1.0 at `data/index` (its `indexPath`).
 
 ## Open Questions
 

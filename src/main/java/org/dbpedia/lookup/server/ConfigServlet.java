@@ -94,11 +94,19 @@ public class ConfigServlet extends HttpServlet {
             JsonNode body = read(req, block, warnings);
             Object value;
             if (DATA_SOURCE.equals(block)) {
-                warnings.merge(store.setDataSource(convert(body, DataSource.class)));
-                value = store.get().getDataSource();
+                DataSource dataSource = convert(body, DataSource.class);
+                value = store.atomically(() -> {
+                    Http.requireMatch(req, store.get().getDataSource());
+                    warnings.merge(store.setDataSource(dataSource));
+                    return store.get().getDataSource();
+                });
             } else {
-                warnings.merge(store.setSearch(convert(body, SearchSettings.class)));
-                value = store.get().getSearch();
+                SearchSettings search = convert(body, SearchSettings.class);
+                value = store.atomically(() -> {
+                    Http.requireMatch(req, store.get().getSearch());
+                    warnings.merge(store.setSearch(search));
+                    return store.get().getSearch();
+                });
             }
             Map<String, Object> response = new LinkedHashMap<>();
             response.put(block, value);
@@ -123,7 +131,7 @@ public class ConfigServlet extends HttpServlet {
         }
         if (node.has("indexPath")) {
             ((ObjectNode) node).remove("indexPath");
-            warnings.addWarning(block + ".indexPath: ignored, the index location is set at startup (--index)");
+            warnings.addWarning(block + ".indexPath: ignored, the index lives in the data directory (--data)");
         }
         return node;
     }

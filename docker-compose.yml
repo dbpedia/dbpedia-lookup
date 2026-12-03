@@ -5,7 +5,7 @@ services:
     ports:
       - 8082:8082
     volumes:
-      # Index and configuration (the configuration is stored with the index)
-      - ./index:/index
-      # Example configurations and data, for -c /resources/<file>.yml
+      # config.yml and the index. To start from an example: cp examples/dbpedia.yml data/config.yml
+      - ./data:/data
+      # Example data files, for data sources with dataPath: /resources/...
       - ./examples/:/resources/

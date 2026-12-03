@@ -50,6 +50,61 @@ public class StartupTest {
             assertEquals("[ ]", lookup.get("/api/config/fields").body().trim());
             assertEquals(200, lookup.get("/api/config").statusCode());
             assertEquals("{\"docs\":[]}", lookup.get("/api/search?query=x").body().trim());
+            assertFalse("no file until the first change", Files.exists(lookup.configFile()));
+        }
+    }
+
+    @Test
+    public void changesAreWrittenToTheConfigFile() throws Exception {
+        try (TestLookup lookup = TestLookup.start()) {
+            lookup.createField(FieldsApiTest.LABEL);
+            lookup.put("/api/config/search", "{\"maxResults\":5}");
+
+            ConfigFile file = ConfigFile.read(lookup.configFile().toString());
+            assertEquals("label", file.getDocument().getFields().get(0).getName());
+            assertEquals(5, file.getDocument().getSearch().getMaxResults());
+            assertTrue(Files.readString(lookup.configFile()).startsWith("# DBpedia Lookup configuration."));
+
+            assertEquals(204, lookup.delete("/api/config/fields/label").statusCode());
+            assertTrue(ConfigFile.read(lookup.configFile().toString()).getDocument().getFields().isEmpty());
+        }
+    }
+
+    @Test
+    public void configFileInTheDataDirectoryIsReadAtStartup() throws Exception {
+        Path data = Files.createTempDirectory("lookup-data");
+        Files.writeString(data.resolve(StartupOptions.CONFIG_FILE), NEW_FORMAT);
+
+        try (TestLookup lookup = TestLookup.start(data, new StartupOptions())) {
+            assertEquals(200, lookup.get("/api/config/fields/label").statusCode());
+            assertEquals(25, json(lookup.get("/api/config/search")).get("maxResults").asInt());
+        }
+    }
+
+    @Test
+    public void fileEditedWhileStoppedIsReadAtTheNextStart() throws Exception {
+        TestLookup lookup = TestLookup.start();
+        lookup.createField("{\"name\":\"before\"}");
+        lookup.server.stop();
+        Files.writeString(lookup.configFile(), NEW_FORMAT);
+
+        try (TestLookup restarted = TestLookup.start(lookup.dataPath, new StartupOptions())) {
+            assertEquals(404, restarted.get("/api/config/fields/before").statusCode());
+            assertEquals(200, restarted.get("/api/config/fields/label").statusCode());
+        }
+    }
+
+    @Test
+    public void failedWriteChangesNothing() throws Exception {
+        try (TestLookup lookup = TestLookup.start()) {
+            // A non-empty directory where the file should go cannot be replaced
+            Files.createDirectories(lookup.configFile());
+            Files.writeString(lookup.configFile().resolve("blocker"), "x");
+
+            HttpResponse<String> response = lookup.post("/api/config/fields", FieldsApiTest.LABEL);
+
+            assertEquals(response.body(), 500, response.statusCode());
+            assertEquals(404, lookup.get("/api/config/fields/label").statusCode());
         }
     }
 
@@ -118,25 +173,26 @@ public class StartupTest {
     }
 
     @Test
-    public void initialConfigurationForANewIndex() throws Exception {
+    public void deprecatedDashCIsCopiedToTheDataDirectory() throws Exception {
         TestLookup lookup = TestLookup.start(new StartupOptions().setConfigFile(file(NEW_FORMAT).toString()));
         assertEquals(200, lookup.get("/api/config/fields/label").statusCode());
         assertEquals(25, json(lookup.get("/api/config/search")).get("maxResults").asInt());
         assertEquals("http://example.org/sparql", json(lookup.get("/api/config/dataSource")).get("sparqlEndpoint").asText());
+        assertTrue(Files.exists(lookup.configFile()));
 
-        // Stored with the index: still there after a restart without -c
+        // Copied to config.yml: still there after a restart without -c
         try (TestLookup restarted = lookup.restart()) {
             assertEquals(200, restarted.get("/api/config/fields/label").statusCode());
         }
     }
 
     @Test
-    public void storedConfigurationWins() throws Exception {
+    public void configFileWinsOverDashC() throws Exception {
         TestLookup lookup = TestLookup.start();
         lookup.createField("{\"name\":\"stored\"}");
         lookup.server.stop();
 
-        try (TestLookup restarted = TestLookup.start(lookup.indexPath,
+        try (TestLookup restarted = TestLookup.start(lookup.dataPath,
                 new StartupOptions().setConfigFile(file(NEW_FORMAT).toString()))) {
             assertEquals(200, restarted.get("/api/config/fields/stored").statusCode());
             assertEquals(404, restarted.get("/api/config/fields/label").statusCode());
