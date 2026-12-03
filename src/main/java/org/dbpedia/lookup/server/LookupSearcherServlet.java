@@ -162,7 +162,7 @@ public class LookupSearcherServlet extends HttpServlet {
         }
 
         if (result == null) {
-            throw new ServletException("The index has not been created yet.");
+            throw new ServletException("The search failed.");
         }
 
         if (settings.getFormat().equalsIgnoreCase(LookupConfig.CONFIG_FIELD_FORMAT_XML)) {

@@ -315,8 +315,9 @@ public final class LookupSearcher {
     public JSONObject search(LookupField[] fields, String[] queries, QuerySettings settings,
             String join) {
 
+        // No index yet (fresh start, nothing indexed): nothing can match
         if (this.searcher == null) {
-            return null;
+            return createResults(settings, new JSONArray());
         }
 
         try {
@@ -536,6 +537,10 @@ public final class LookupSearcher {
             documentArray.put(documentMap);
         }
 
+        return createResults(settings, documentArray);
+    }
+
+    private static JSONObject createResults(QuerySettings settings, JSONArray documentArray) {
         JSONObject returnResults = new JSONObject();
         returnResults.put(settings.getFormat().equalsIgnoreCase(LookupConfig.CONFIG_FIELD_FORMAT_XML) ? FIELD_RESULT
                 : FIELD_DOCUMENTS, documentArray);
