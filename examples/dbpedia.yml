@@ -1,0 +1,68 @@
+# Lookup configuration for a search over DBpedia resources, read from the public DBpedia
+# SPARQL endpoint. Start Lookup with it on a new index:
+#
+#   java -jar lookup.jar --index ./index -c examples/dbpedia.yml
+#
+# The file only sets up an empty index. Fill it per resource, for example:
+#
+#   curl -X POST http://localhost:8082/api/index/run \
+#     --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"
+#
+# Queries are quoted: in YAML, a "#" after a space starts a comment, which would cut off
+# the #VALUES# placeholder. Block scalars (">" or "|") are safe as well.
+
+dataSource:
+  mode: sparql
+  sparqlEndpoint: https://dbpedia.org/sparql
+
+search:
+  maxResults: 20
+
+fields:
+  # The document URI. It is always stored; defining it makes it searchable.
+  - name: id
+    type: uri
+    search:
+      weight: 10
+      exact: true
+      tokenize: false
+
+  - name: label
+    type: text
+    search:
+      weight: 10
+      queryByDefault: true
+      highlight: true
+      allowPartialMatch: true
+    queries:
+      - >
+        SELECT ?resource ?label WHERE {
+          ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+          FILTER(lang(?label) = 'en')
+          #VALUES#
+        }
+
+  - name: comment
+    type: text
+    search:
+      weight: 0.2
+      queryByDefault: true
+      highlight: true
+      allowPartialMatch: true
+    queries:
+      - >
+        SELECT ?resource ?comment WHERE {
+          ?resource <http://www.w3.org/2000/01/rdf-schema#comment> ?comment .
+          FILTER(lang(?comment) = 'en')
+          #VALUES#
+        }
+
+  # One field, two queries: types from the DBpedia ontology and from Wikidata links
+  - name: type
+    type: uri
+    search:
+      exact: true
+      tokenize: false
+    queries:
+      - "SELECT ?resource ?type WHERE { ?resource a ?type . FILTER(STRSTARTS(STR(?type), 'http://dbpedia.org/ontology/')) #VALUES# }"
+      - "SELECT ?resource ?type WHERE { ?resource a ?type . FILTER(STRSTARTS(STR(?type), 'http://www.wikidata.org/entity/')) #VALUES# }"

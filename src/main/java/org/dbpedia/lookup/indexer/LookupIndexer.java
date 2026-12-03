@@ -64,8 +64,11 @@ public class LookupIndexer {
         Set<String> strip = new LinkedHashSet<>();
         for (FieldDefinition field : named ? select(configuration, fieldNames) : configuration.getFields()) {
             targets.add(field);
-            boolean canRestrict = field.getQueries().stream().allMatch(Queries::hasPlaceholder);
-            if (named || !restricted || canRestrict) {
+            // Fields without queries are only emptied when named; fields with a query that
+            // cannot be restricted keep their values in a run with values
+            boolean refilled = !field.getQueries().isEmpty()
+                    && (!restricted || field.getQueries().stream().allMatch(Queries::hasPlaceholder));
+            if (named || refilled) {
                 strip.add(field.getName());
             }
         }
@@ -272,8 +275,7 @@ public class LookupIndexer {
     }
 
     private static void requireDataSource(LookupConfiguration configuration) {
-        boolean anyQueries = configuration.getFields().stream().anyMatch(f -> !f.getQueries().isEmpty());
-        if (configuration.getDataSource() == null && anyQueries) {
+        if (configuration.getDataSource() == null) {
             throw new ConfigurationException(409,
                     "no data source is configured, set one with PUT /api/settings/dataSource");
         }

@@ -14,57 +14,54 @@ In order to create a meaningful index structure, it is important to have a rough
 
 A Lucene index can be understood as a collection of documents. Each document has a unique ID and can have multiple fields with one or more values each. The document collection is indexed in a way that documents can be found by searching over the values of all or only some fields. The lookup indexer handles the process of converting a knowledge graph into such a document collection.
 
-## Quickstart Example
+## Quick start
 
-The [examples folder](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples) contains configuration files for a search index over a part of the **DBpedia knowledge graph** (using [https://dbpedia.org/sparql](https://dbpedia.org/sparql)). 
-
-It contains 
-
-* a configuration file for the lookup server instance ([config.yml](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples/config.yml)) 
-* a configuration file for the indexing request ([dbpedia-resource-indexer.yml](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples/indexing/dbpedia-resource-indexer.yml))
-
-### Step 1
-Run a server instance using the provided configuration in [config.yml](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples/config.yml).
-
-You can run the *"Launch Lookup Server"* setup from the [launch-config.json](../.vscode/launch.json) in Visual Studio Code.
-Alternatively, you can use maven to build a `.jar` file by issuing
+Start Lookup (no config needed; the index and its configuration live in `./index`):
 
 ```
-mvn package
-```
-and then running the resulting `lookup-1.0-jar-with-dependencies.jar` file via
-```
-java -jar ./target/lookup-1.0-jar-with-dependencies.jar -c ../examples/config.yml
+docker run -p 8082:8082 -v $(pwd)/index:/index ghcr.io/dbpedia/lookup:latest
+# or: java -jar lookup.jar --index ./index
 ```
 
-### Step 2
-
-Run the indexing process. Issue the following HTTP request:
-
-```
-curl --request POST \
-  --url http://localhost:8082/api/index/run \
-  --header 'Content-Type: multipart/form-data' \
-  --form config=@index-config.yml \
-  --form values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig,http://dbpedia.org/resource/Hamburg
-```
-
-This will send and indexing request to the indexer API that will fetch indexable data for the specified resource URIs from the DBpedia knowledge graph
-
-### Step 3
-
-Subsequently, the following request should return a result with the DBpedia entry of the city Berlin.
+Open [http://localhost:8082/api](http://localhost:8082/api) in a browser for the interactive API
+documentation, or fetch it as OpenAPI (`curl http://localhost:8082/api`). Then configure and fill
+the index over HTTP:
 
 ```
-curl http://localhost:8082/api/search?query=Ber
+# 1. Where index runs read data from
+curl -X PUT http://localhost:8082/api/settings/dataSource -H 'Content-Type: application/json'   -d '{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}'
+
+# 2. A field: how it is searched and which SPARQL query fills it
+curl -X POST http://localhost:8082/api/fields -H 'Content-Type: application/json' -d '{
+  "name": "label",
+  "search": {"queryByDefault": true, "highlight": true},
+  "queries": ["SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = \"en\") #VALUES# }"]
+}'
+
+# 3. Index some resources
+curl -X POST http://localhost:8082/api/index/run   --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"
+
+# 4. Search
+curl "http://localhost:8082/api/search?query=Ber"
 ```
 
-## Configurations
+Instead of steps 1 and 2 you can pass an initial configuration file, for example
+`-c examples/dbpedia.yml` (with Docker: mount `./examples` at `/resources` and add
+`-c /resources/dbpedia.yml`). The [examples folder](./examples) has configurations for DBpedia,
+Wikidata, local RDF files and Databus collections.
 
-There are two types of configuration files for lookup, each with their own documentation: 
+The configuration endpoints are not authenticated: expose only `/api/search` publicly.
 
-* **Indexing Configuration:** [here](./doc/indexing.md).
-* **Server Configuration:** [here](./doc/server.md)
+## Documentation
+
+* `GET /api` — the complete API reference (OpenAPI 3.1; HTML in a browser)
+* [Server](./doc/server.md): starting, options, fields, settings, searching, 1.x config files
+* [Indexing](./doc/indexing.md): field queries, `#VALUES#`, runs, the run report, migrating 1.x index requests
+
+Upgrading from 1.x: an existing `-c config.yml` still works (it is translated, with a
+deprecation warning). The Docker image now starts without a config and keeps its index at
+`/index`; to keep using a mounted 1.x config, pass `-c /resources/config.yml` as the command.
+Index requests no longer carry a `config`; see [migrating](./doc/indexing.md#migrating-from-lookup-1x).
 
 ## Discussion
 
@@ -88,7 +85,7 @@ With a local Maven, `mvn package` writes `target/lookup-<version>-jar-with-depen
 
 Each [GitHub release](https://github.com/dbpedia/dbpedia-lookup/releases) has:
 
-* `lookup.jar`, the runnable server jar (`java -jar lookup.jar -c config.yml`), plus its checksum `lookup.jar.sha256`
+* `lookup.jar`, the runnable server jar (`java -jar lookup.jar`), plus its checksum `lookup.jar.sha256`
 * the image `ghcr.io/dbpedia/lookup:<version>`, for amd64 and arm64
 
 Download URL of the jar: `https://github.com/dbpedia/dbpedia-lookup/releases/download/<tag>/lookup.jar`

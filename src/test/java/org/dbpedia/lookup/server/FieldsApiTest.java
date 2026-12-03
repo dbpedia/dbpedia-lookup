@@ -156,6 +156,20 @@ public class FieldsApiTest {
     }
 
     @Test
+    public void jsonEscapesAreAccepted() throws Exception {
+        HttpResponse<String> response = lookup.post("/api/fields",
+                "{\"name\":\"slash\",\"queries\":[\"SELECT ?s ?l WHERE { ?s <http:\\/\\/example.org\\/p> ?l . #VALUES# }\"]}");
+
+        assertEquals(response.body(), 201, response.statusCode());
+        assertTrue(json(lookup.get("/api/fields/slash")).get("queries").get(0).asText().contains("<http://example.org/p>"));
+    }
+
+    @Test
+    public void unknownPropertyIs400() throws Exception {
+        assertEquals(400, lookup.post("/api/fields", "{\"name\":\"x\",\"wieght\":2}").statusCode());
+    }
+
+    @Test
     public void invalidJsonIs400() throws Exception {
         assertEquals(400, lookup.post("/api/fields", "{nope").statusCode());
     }

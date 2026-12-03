@@ -222,6 +222,18 @@ public class IndexingTest {
     }
 
     @Test
+    public void fieldWithoutQueriesKeepsItsValuesUnlessNamed() throws Exception {
+        rebuild();
+        assertEquals(200, lookup.put("/api/fields/population", "{\"type\":\"numeric\"}").statusCode());
+
+        run("values", A);
+        assertEquals("not named: kept", "100", first(lookup.document(A), "population"));
+
+        run("values", A, "fields", "population");
+        assertNull("named: emptied", first(lookup.document(A), "population"));
+    }
+
+    @Test
     public void numericFieldKeepsRangeSearchAfterPartialReindex() throws Exception {
         rebuild();
         data(PREFIXES + "ex:a rdfs:label \"Alpha new\" ; ex:population 100 .\n");

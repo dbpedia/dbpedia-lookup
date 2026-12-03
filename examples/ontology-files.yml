@@ -1,0 +1,40 @@
+# Search over the classes of an ontology file, loaded into memory for each index run.
+# Works offline with the file in examples/indexing/data:
+#
+#   java -jar lookup.jar --index ./index -c examples/ontology-files.yml
+#   curl -X POST http://localhost:8082/api/index/rebuild
+#   curl "http://localhost:8082/api/search?query=biogas"
+#
+# dataPath is resolved against the working directory (in the Docker image, mount the data
+# and use an absolute path such as /resources/indexing/data).
+
+dataSource:
+  mode: memory
+  dataPath: ./examples/indexing/data
+
+fields:
+  - name: label
+    type: text
+    search:
+      weight: 10
+      queryByDefault: true
+      highlight: true
+    queries:
+      - >
+        SELECT ?resource ?label WHERE {
+          ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+          FILTER(lang(?label) = 'en')
+          #VALUES#
+        }
+
+  - name: definition
+    type: text
+    search:
+      queryByDefault: true
+      allowPartialMatch: true
+    queries:
+      - >
+        SELECT ?resource ?definition WHERE {
+          ?resource <http://purl.obolibrary.org/obo/IAO_0000115> ?definition .
+          #VALUES#
+        }

@@ -7,4 +7,6 @@ dist
 index
 logs
 doc
-examples
+examples/*
+!examples/*.yml
+!examples/indexing

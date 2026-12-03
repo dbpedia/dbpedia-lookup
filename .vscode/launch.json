@@ -10,15 +10,15 @@
             "request": "launch",
             "mainClass": "org.dbpedia.lookup.Main",
             "projectName": "lookup",
-            "args": "-c ./examples/config.yml"
+            "args": "--index ./index -c ./examples/ontology-files.yml"
         },
         {
             "type": "java",
-            "name": "Launch Naked Lookup Server",
+            "name": "Launch Lookup Server without config",
             "request": "launch",
             "mainClass": "org.dbpedia.lookup.Main",
             "projectName": "lookup",
-            "args": "-c ./examples/config-nofields.yml"
+            "args": "--index ./index"
         }
     ]
 }

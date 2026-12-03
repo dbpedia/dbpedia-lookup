@@ -17,8 +17,8 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 
 /**
- * Reading and writing of configuration objects. Request bodies and files are read as YAML, which
- * also accepts JSON. Unknown properties are rejected, so a typo in a key is an error instead of a
+ * Reading and writing of configuration objects. Request bodies and files are read as JSON when
+ * they start with an object or array, otherwise as YAML. Unknown properties are rejected, so a typo in a key is an error instead of a
  * silently ignored value.
  */
 public final class Json {
@@ -32,6 +32,8 @@ public final class Json {
             .enable(YAMLGenerator.Feature.ALWAYS_QUOTE_NUMBERS_AS_STRINGS)
             .build();
 
+    private static final ObjectMapper JSON_IN = new ObjectMapper();
+
     private static final ObjectMapper JSON = JsonMapper.builder()
             .enable(SerializationFeature.INDENT_OUTPUT)
             .build();
@@ -44,20 +46,36 @@ public final class Json {
     private Json() {
     }
 
+    /**
+     * The mapper for a document: JSON for content that starts with an object or array (YAML
+     * parsers reject some valid JSON, such as the escape {@code \/}), YAML otherwise.
+     */
+    private static ObjectMapper reader(String content) {
+        for (int i = 0; i < content.length(); i++) {
+            char c = content.charAt(i);
+            if (!Character.isWhitespace(c) && c != '\uFEFF') {
+                return c == '{' || c == '[' ? JSON_IN : YAML;
+            }
+        }
+        return YAML;
+    }
+
+    /** Reads JSON or YAML into the type. */
     public static <T> T readYaml(String content, Class<T> type) throws IOException {
-        return YAML.readValue(content, type);
+        return reader(content).readValue(content, type);
     }
 
     public static <T> T readYaml(InputStream content, Class<T> type) throws IOException {
-        return YAML.readValue(content, type);
+        return readYaml(new String(content.readAllBytes(), StandardCharsets.UTF_8), type);
     }
 
+    /** Reads JSON or YAML into a tree. */
     public static JsonNode readTree(String content) throws IOException {
-        return YAML.readTree(content);
+        return reader(content).readTree(content);
     }
 
     public static JsonNode readTree(InputStream content) throws IOException {
-        return YAML.readTree(content);
+        return readTree(new String(content.readAllBytes(), StandardCharsets.UTF_8));
     }
 
     public static <T> T convert(JsonNode node, Class<T> type) throws IOException {

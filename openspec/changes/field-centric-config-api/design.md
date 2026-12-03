@@ -136,6 +136,23 @@ The webjar adds a few MB to the jar. The `/api/ui/*` assets are excluded from th
 
 The `configpath` init parameter and the second load in `LookupSearcherServlet`, `populateFieldsFromIndex()` and `createLookupField()`, the `config` multipart field, `IndexConfig`/`IndexField` as an API format, and the dead code in `LuceneIndexWriter` (commented constructors, `purge`). `LookupConfig` stays only as the reader for the 1.x format.
 
+### 14. Implementation notes
+
+Where the implementation refines or departs from the decisions above:
+
+- **Classes.** `Main` only parses options; `LookupServer` builds the instance (index, store, servlets). `LuceneIndexWriter` is replaced by `LookupIndexer` (validation, runs), `DocumentSession` (strip, fill, flush), `DataSourceConnection` (the four modes) and `RunReport`. `LookupIndex` owns the writer, the searchers, the lock and the commit data.
+- **Placeholder.** Queries are parsed with `#VALUES#` removed textually (decision 2 relied on it being a comment, which also holds). Values in a run must be absolute IRIs that can be written as `<...>`; others are a 400, so a value cannot inject SPARQL.
+- **Defaults.** `type` defaults to `text`. The global search defaults changed to values that find documents on a fresh instance (see the settings spec); the 1.x translation keeps the 1.x values (0 for numbers, `XML`).
+- **Reading the stored configuration** uses `IndexWriter.getLiveCommitData()` after opening the writer, instead of `SegmentInfos.readLatestCommit`.
+- **Commit after failure.** Lucene's `IndexWriter` cannot drop uncommitted changes without closing (`rollback()` closes it), so an operation that fails still ends with a commit. A failing *query* is not an operation failure; it is reported and the run continues.
+- **No intermediate commit.** The rewrite pass of a run without `values` (decision 7) writes the stripped documents and then reopens a near-real-time reader (`DirectoryReader.open(writer)`) instead of committing, so a run stays one commit and searches never see half of it.
+- **Batches.** The document cache is written every 50,000 documents and the reader reopened; documents already stripped are not stripped again when reloaded, and documents left with only their id stay cached until the end.
+- **What a run empties.** Fields without queries are emptied only when named in `fields`. In a run with `values` and without `fields`, a field is emptied only if all its queries contain `#VALUES#`; otherwise its skipped query would lose values.
+- **409** is returned for every run and rebuild while no data source is set, also when no field has queries.
+- **Request bodies** starting with `{` or `[` are read with the JSON parser; the YAML parser rejects valid JSON such as the escape `\/`. Other bodies are read as YAML.
+- **Route coverage.** Servlet mappings are prefixes (`/api/index/*`), so each servlet declares the sub-paths it serves; the coverage test compares those endpoints, and probes every documented and undocumented method (undocumented methods must answer 405).
+- **YAML in config files.** A `#` after a space starts a YAML comment, which cuts off an unquoted `#VALUES#`. Documentation and examples quote queries or use block scalars.
+
 ## Risks / Trade-offs
 
 - [A configuration change during a long run is only persisted at the run's end; a crash in between loses it] → The change is still active until the crash, clients compare the `ETag` after a restart, and the run report and logs say when the configuration was persisted.
