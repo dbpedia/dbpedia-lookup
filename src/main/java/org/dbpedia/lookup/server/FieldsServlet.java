@@ -26,6 +26,9 @@ public class FieldsServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
+    /** The paths this servlet serves below its mapping. */
+    static final List<String> SUBPATHS = List.of("", "/{name}");
+
     private ConfigurationStore store;
 
     @Override

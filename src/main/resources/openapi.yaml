@@ -2,4 +2,1585 @@ openapi: 3.1.0
 info:
   title: DBpedia Lookup API
   version: dev
-paths: {}
+  summary: Full-text search over RDF resources, configured and filled over HTTP.
+  description: |
+    DBpedia Lookup is a search service for RDF resources. It keeps a Lucene index of
+    **documents**; each document is identified by a URI (stored in the field `id`) and holds
+    values in named **fields**.
+
+    How the pieces fit together:
+
+    1. **Fields** (`/api/fields`) define what the index holds: per field a `name`, a storage
+       `type`, default `search` behaviour and a list of SPARQL `queries` that fill it.
+    2. **Settings** (`/api/settings`) hold the `dataSource` (where index runs read data from:
+       a SPARQL endpoint, a TDB2 database or RDF files) and the global `search` settings.
+    3. **Index operations** (`/api/index/...`) run the field queries against the data source
+       and write documents. Only index operations change the index.
+    4. **Search** (`/api/search`) queries the defined fields.
+
+    Changing fields or settings only changes the configuration: nothing is indexed, removed
+    or marked. Search defaults apply from the next search request; `type` and `queries` apply
+    to index runs started after the change. To apply new queries to existing documents, start
+    an index run.
+
+    Typical first use: `PUT /api/settings/dataSource`, then `POST /api/fields` for each field,
+    then `POST /api/index/rebuild`, then `GET /api/search?query=...`.
+
+    Request bodies of the configuration endpoints may be JSON or YAML. The write endpoints are
+    not authenticated: do not expose them publicly.
+
+    Every response under `/api` carries `Link: </api>; rel="service-desc"` pointing to this
+    document. `GET /api` returns it as JSON (default), YAML (`Accept: application/yaml`) or as
+    an interactive HTML page (`Accept: text/html`).
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: /
+    description: The Lookup instance that serves this document
+tags:
+  - name: Search
+    description: Searching the index.
+  - name: Fields
+    description: Field definitions. Changing them only changes the configuration.
+  - name: Settings
+    description: Data source and global search settings. Changing them only changes the configuration.
+  - name: Index
+    description: Operations that change the index. They run one at a time.
+  - name: API
+    description: This description.
+
+paths:
+  /api:
+    get:
+      tags: [API]
+      operationId: getApiDescription
+      summary: Get this OpenAPI description, as JSON, YAML or an HTML page.
+      description: |
+        Returns the OpenAPI 3.1 description of the whole API. The format follows the `Accept`
+        header (q-values are honoured): JSON for `application/json`, `*/*` or no header; YAML
+        for `application/yaml` or `application/vnd.oai.openapi`; an interactive documentation
+        page for `text/html`. Changes nothing.
+      responses:
+        '200':
+          description: 'The description in the negotiated format. Responses carry `Vary: Accept`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                description: An OpenAPI 3.1 document.
+              examples:
+                document:
+                  summary: Start of the document
+                  value:
+                    openapi: 3.1.0
+                    info:
+                      title: DBpedia Lookup API
+                      version: 1.2.0
+            application/yaml:
+              schema:
+                type: string
+                description: The same document as YAML.
+              examples:
+                document:
+                  summary: Start of the document
+                  value: "openapi: 3.1.0\ninfo:\n  title: DBpedia Lookup API\n  version: 1.2.0\n"
+            text/html:
+              schema:
+                type: string
+                description: Interactive documentation page (Swagger UI) rendered from this document.
+              examples:
+                page:
+                  summary: The documentation page
+                  value: "<!DOCTYPE html><html lang=\"en\">...</html>"
+        '406':
+          description: The `Accept` header allows none of JSON, YAML or HTML.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                notAcceptable:
+                  value:
+                    errors: ["GET /api is available as application/json, application/yaml or text/html"]
+                    warnings: []
+
+  /api/search:
+    get:
+      tags: [Search]
+      operationId: searchDocuments
+      summary: Search the index.
+      description: |
+        Searches the defined fields and returns the best matching documents. Changes nothing.
+        Use `listFields` (`GET /api/fields`) to find the field names.
+
+        **What is searched.** `query` searches every field whose `search.queryByDefault` is
+        true. In addition, any defined field can be searched on its own by using its name as
+        a parameter (`<field>=value`); a field alias from `search.aliases` works the same way.
+        Fields that exist in the index but are not defined are never searched.
+
+        **Per-field parameters.** For a field named `<field>`, these parameters override its
+        `search` defaults for this request only:
+        - `<field>` — the value to search in this field.
+        - `<field>Weight` — number, the weight of matches in this field.
+        - `<field>Required` — `true`: documents must match in this field.
+        - `<field>Exact` — `true`: only exact term matches (no prefix or fuzzy matches).
+        - `<field>Tokenize` — `false`: treat the whole value as one term (use with `Exact` on
+          `string` fields to match a complete value such as `New York`).
+        - `<field>Highlight` — `true`: return highlighted values for this field.
+        - `<field>AllowPartialMatch` — `true`: a match on some of the terms is enough.
+        - `<field>Type` — search the field as `numeric`, `time` or `geo` (range and distance
+          queries) instead of text.
+
+        **Example.** With the fields `label` (`queryByDefault: true`) and `type`:
+        `GET /api/search?query=berlin&type=City&typeExact=true&typeRequired=true` searches all
+        default fields for "berlin" and only returns documents whose `type` is exactly `City`.
+
+        Matching combines exact, prefix and fuzzy matches, weighted with the boosts from the
+        search settings (`getSearchSettings`); the parameters below override them per request.
+      parameters:
+        - $ref: '#/components/parameters/Query'
+        - $ref: '#/components/parameters/QueryString'
+        - $ref: '#/components/parameters/Join'
+        - $ref: '#/components/parameters/Format'
+        - $ref: '#/components/parameters/MaxResults'
+        - $ref: '#/components/parameters/MinScore'
+        - $ref: '#/components/parameters/ExactMatchBoost'
+        - $ref: '#/components/parameters/PrefixMatchBoost'
+        - $ref: '#/components/parameters/FuzzyMatchBoost'
+        - $ref: '#/components/parameters/FuzzyEditDistance'
+        - $ref: '#/components/parameters/FuzzyPrefixLength'
+      responses:
+        '200':
+          $ref: '#/components/responses/SearchResult'
+        '400':
+          $ref: '#/components/responses/SearchError'
+    post:
+      tags: [Search]
+      operationId: searchDocumentsByForm
+      summary: Search the index with the parameters in a form body.
+      description: |
+        Same as `searchDocuments`, for long queries: the parameters (including the per-field
+        parameters `<field>`, `<field>Weight`, ...) are sent as an
+        `application/x-www-form-urlencoded` body. Changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SearchForm'
+            examples:
+              filtered:
+                summary: Search default fields and filter on a field
+                value:
+                  query: berlin
+                  maxResults: 5
+                  type: City
+                  typeExact: 'true'
+      responses:
+        '200':
+          $ref: '#/components/responses/SearchResult'
+        '400':
+          $ref: '#/components/responses/SearchError'
+
+  /api/search/refresh:
+    post:
+      tags: [Search]
+      operationId: refreshSearcher
+      summary: Make searches see the latest index state.
+      description: |
+        Reopens the searchers on the latest written index state. Not needed after index
+        operations of this API, which refresh by themselves; useful only if the index files
+        were changed from outside. Changes nothing in the index or the configuration.
+      responses:
+        '204':
+          description: The searchers were refreshed.
+
+  /api/fields:
+    get:
+      tags: [Fields]
+      operationId: listFields
+      summary: List all field definitions.
+      description: |
+        Returns all defined fields, sorted by name. The `ETag` header changes exactly when a
+        definition changes. Changes nothing.
+      responses:
+        '200':
+          description: All field definitions.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Field'
+              examples:
+                fields:
+                  value:
+                    - name: label
+                      type: text
+                      search:
+                        weight: 10
+                        queryByDefault: true
+                        required: false
+                        exact: false
+                        tokenize: true
+                        allowPartialMatch: false
+                        highlight: true
+                        aliases:
+                        - name
+                      queries:
+                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }'
+                    - name: type
+                      type: string
+                      search:
+                        weight: 1
+                        queryByDefault: false
+                        required: false
+                        exact: true
+                        tokenize: false
+                        allowPartialMatch: false
+                        highlight: false
+                        aliases: []
+                      queries:
+                        - "SELECT ?s ?t WHERE { ?s <http://example.org/type> ?t . #VALUES# }"
+    post:
+      tags: [Fields]
+      operationId: createField
+      summary: Define a new field.
+      description: |
+        Creates one field from the body (JSON or YAML), which must contain its `name`. Omitted
+        values take their defaults. Only changes the configuration: nothing is indexed. To
+        fill the new field, start an index run (`runIndex` with `fields=<name>`, or
+        `rebuildIndex`). Queries are validated; a query without `#VALUES#` is accepted with a
+        warning, because index runs for single documents cannot restrict it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Field'
+            examples:
+              label:
+                $ref: '#/components/examples/LabelField'
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/Field'
+            examples:
+              label:
+                summary: The same field as YAML (quote queries, a `#` after a space starts a YAML comment)
+                value: |
+                  name: label
+                  type: text
+                  search:
+                    weight: 10
+                    queryByDefault: true
+                    highlight: true
+                  queries:
+                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+      responses:
+        '201':
+          description: The field was created. `Location` points to it.
+          headers:
+            Location:
+              description: Path of the new field, `/api/fields/{name}`.
+              schema:
+                type: string
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FieldResponse'
+              examples:
+                created:
+                  value:
+                    field:
+                      name: label
+                      type: text
+                      search:
+                        weight: 10
+                        queryByDefault: true
+                        required: false
+                        exact: false
+                        tokenize: true
+                        allowPartialMatch: false
+                        highlight: true
+                        aliases:
+                        - name
+                      queries:
+                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }'
+                    warnings: []
+                createdWithWarning:
+                  summary: Created, but a query cannot be restricted to documents
+                  value:
+                    field:
+                      name: type
+                      type: string
+                      search:
+                        weight: 1
+                        queryByDefault: false
+                        required: false
+                        exact: false
+                        tokenize: true
+                        allowPartialMatch: false
+                        highlight: false
+                        aliases: []
+                      queries: ["SELECT ?s ?t WHERE { ?s a ?t }"]
+                    warnings:
+                      - "type[0]: the query has no #VALUES#, so index runs for single documents cannot restrict it"
+        '400':
+          description: The body is not a valid field. Nothing was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invalid:
+                  value:
+                    errors:
+                      - "x: unknown type 'fulltext', use one of text, string, uri, ngram, numeric, time, geo, stored, stored_sorted, join"
+                      - "x[0]: the query must project exactly two variables (document, value), it projects 3"
+                    warnings: []
+                missingName:
+                  value:
+                    errors: ["name: a field needs a name"]
+                    warnings: []
+        '409':
+          description: A field with this name exists. It is unchanged; use `updateField`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                exists:
+                  value:
+                    errors: ["field 'label' already exists, use PUT /api/fields/label to change it"]
+                    warnings: []
+
+  /api/fields/{name}:
+    parameters:
+      - $ref: '#/components/parameters/FieldName'
+    get:
+      tags: [Fields]
+      operationId: getField
+      summary: Get one field definition.
+      description: Returns the definition of one field with an `ETag`. Changes nothing.
+      responses:
+        '200':
+          description: The field definition.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Field'
+              examples:
+                label:
+                  $ref: '#/components/examples/LabelField'
+        '404':
+          $ref: '#/components/responses/FieldNotFound'
+    put:
+      tags: [Fields]
+      operationId: updateField
+      summary: Replace the definition of an existing field.
+      description: |
+        Replaces the whole definition of the field with the body (JSON or YAML); omitted
+        values are reset to their defaults, so send the complete definition. `name` may be
+        omitted; a different `name` is rejected, because renaming is not supported (create a
+        new field and delete the old one instead).
+
+        The change applies to later searches (search defaults, from the next request) and to
+        later index runs (`type`, `queries`). The index is not changed: documents keep their
+        current values until an index run replaces them.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Field'
+            examples:
+              newWeight:
+                summary: Lower the weight of label
+                value:
+                  type: text
+                  search:
+                    weight: 2
+                    queryByDefault: true
+                    highlight: true
+                  queries:
+                    - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/Field'
+            examples:
+              newWeight:
+                value: |
+                  type: text
+                  search:
+                    weight: 2
+                    queryByDefault: true
+      responses:
+        '200':
+          description: The field was replaced.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FieldResponse'
+              examples:
+                updated:
+                  value:
+                    field:
+                      name: label
+                      type: text
+                      search:
+                        weight: 10
+                        queryByDefault: true
+                        required: false
+                        exact: false
+                        tokenize: true
+                        allowPartialMatch: false
+                        highlight: true
+                        aliases:
+                        - name
+                      queries:
+                      - 'SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }'
+                    warnings: []
+        '400':
+          description: The body is not a valid field, or it renames the field. The previous definition stays active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                rename:
+                  value:
+                    errors: ["name: 'title' does not match the field 'label' in the path; renaming is not supported"]
+                    warnings: []
+                invalidQuery:
+                  value:
+                    errors: ["label[0]: the query must project exactly two variables (document, value), it projects 3"]
+                    warnings: []
+        '404':
+          $ref: '#/components/responses/FieldNotFound'
+    delete:
+      tags: [Fields]
+      operationId: deleteField
+      summary: Remove a field definition.
+      description: |
+        Removes the field from the configuration. From the next request it is no longer
+        searched and index runs no longer fill it. The index is not changed: its stored values
+        stay in the documents until they are reindexed (`runIndex` without `fields`, or
+        `rebuildIndex`).
+      responses:
+        '204':
+          description: The field was removed.
+        '404':
+          $ref: '#/components/responses/FieldNotFound'
+
+  /api/settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      summary: Get both settings blocks.
+      description: |
+        Returns the `dataSource` block (null until one is set) and the `search` block, with an
+        `ETag`. Changes nothing. Each block is changed on its own with `updateDataSource` and
+        `updateSearchSettings`.
+      responses:
+        '200':
+          description: Both settings blocks.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+              examples:
+                settings:
+                  value:
+                    dataSource:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                    search:
+                      exactMatchBoost: 10
+                      prefixMatchBoost: 7
+                      fuzzyMatchBoost: 1
+                      fuzzyEditDistance: 2
+                      fuzzyPrefixLength: 2
+                      maxResults: 100
+                      maxResultsCap: 0
+                      minScore: 0
+                      format: JSON
+                      boostFormula: null
+                noDataSource:
+                  summary: Before a data source was set
+                  value:
+                    dataSource: null
+                    search:
+                      exactMatchBoost: 10
+                      prefixMatchBoost: 7
+                      fuzzyMatchBoost: 1
+                      fuzzyEditDistance: 2
+                      fuzzyPrefixLength: 2
+                      maxResults: 100
+                      maxResultsCap: 0
+                      minScore: 0
+                      format: JSON
+                      boostFormula: null
+
+  /api/settings/dataSource:
+    get:
+      tags: [Settings]
+      operationId: getDataSource
+      summary: Get the data source of index runs.
+      description: Returns the `dataSource` block with an `ETag`. Changes nothing.
+      responses:
+        '200':
+          description: The data source.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataSource'
+              examples:
+                sparql:
+                  $ref: '#/components/examples/SparqlDataSource'
+        '404':
+          description: No data source is set yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                none:
+                  value:
+                    errors: ["no data source is configured, set one with PUT /api/settings/dataSource"]
+                    warnings: []
+    put:
+      tags: [Settings]
+      operationId: updateDataSource
+      summary: Set the data source of index runs.
+      description: |
+        Replaces the `dataSource` block (JSON or YAML). Applies to index runs started after the
+        change; nothing is indexed now and the `search` block is unchanged. The index location
+        is a startup option: an `indexPath` in the body is ignored with a warning.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DataSource'
+            examples:
+              sparql:
+                $ref: '#/components/examples/SparqlDataSource'
+              memory:
+                summary: RDF files loaded into memory for each run
+                value:
+                  mode: memory
+                  dataPath: /data
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/DataSource'
+            examples:
+              sparql:
+                value: |
+                  mode: sparql
+                  sparqlEndpoint: https://dbpedia.org/sparql
+      responses:
+        '200':
+          description: The data source was set.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataSourceResponse'
+              examples:
+                set:
+                  value:
+                    dataSource:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                    warnings: []
+                indexPathIgnored:
+                  value:
+                    dataSource:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                    warnings: ["dataSource.indexPath: ignored, the index location is set at startup (--index)"]
+        '400':
+          description: The block is invalid. The previous data source stays active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                missingEndpoint:
+                  value:
+                    errors: ["dataSource.sparqlEndpoint: required for mode 'sparql'"]
+                    warnings: []
+
+  /api/settings/search:
+    get:
+      tags: [Settings]
+      operationId: getSearchSettings
+      summary: Get the global search settings.
+      description: Returns the `search` block with an `ETag`. Changes nothing.
+      responses:
+        '200':
+          description: The search settings.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSettings'
+              examples:
+                defaults:
+                  $ref: '#/components/examples/DefaultSearchSettings'
+    put:
+      tags: [Settings]
+      operationId: updateSearchSettings
+      summary: Replace the global search settings.
+      description: |
+        Replaces the `search` block (JSON or YAML); omitted values are reset to their defaults.
+        Applies from the next search request. The index and the `dataSource` block are
+        unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchSettings'
+            examples:
+              fewerResults:
+                value:
+                  maxResults: 20
+                  maxResultsCap: 100
+                  format: JSON
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/SearchSettings'
+            examples:
+              fewerResults:
+                value: |
+                  maxResults: 20
+                  maxResultsCap: 100
+      responses:
+        '200':
+          description: The search settings were replaced.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSettingsResponse'
+              examples:
+                set:
+                  value:
+                    search:
+                      exactMatchBoost: 10
+                      prefixMatchBoost: 7
+                      fuzzyMatchBoost: 1
+                      fuzzyEditDistance: 2
+                      fuzzyPrefixLength: 2
+                      maxResults: 100
+                      maxResultsCap: 0
+                      minScore: 0
+                      format: JSON
+                      boostFormula: null
+                    warnings: []
+        '400':
+          description: The block is invalid. The previous settings stay active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                badFormat:
+                  value:
+                    errors: ["search.format: unknown format 'CSV', use XML, JSON, JSON_FULL or JSON_RAW"]
+                    warnings: []
+
+  /api/index/run:
+    post:
+      tags: [Index]
+      operationId: runIndex
+      summary: Reindex documents or fields from the data source.
+      description: |
+        Runs field queries against the data source and writes the results. Waits until other
+        index operations are done and uses the configuration that was active when the request
+        arrived.
+
+        - `values` and no `fields`: each listed document is removed and rebuilt from all
+          fields. A document for which no query returns anything is removed.
+        - `values` and `fields`: only the named fields of the listed documents are replaced;
+          other fields are unchanged.
+        - `fields` only: the named fields are replaced in all documents.
+        - neither: same as `rebuildIndex`.
+
+        With `values`, Lookup replaces `#VALUES#` in each query with a `VALUES` clause on its
+        first variable. A query without `#VALUES#` cannot be restricted: if its field is named
+        in `fields` the request is rejected with 400; otherwise the query is skipped, the field
+        keeps its values in those documents, and the report has a warning.
+
+        A failing query does not stop the run; the report lists it and `status` is `partial`.
+        The next search sees the result. Fields and settings are not changed.
+
+        The parameters can also be sent as query parameters, and each may be repeated instead
+        of comma-separated.
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/IndexForm'
+            examples:
+              oneDocument:
+                summary: Rebuild one document from all fields
+                value:
+                  values: http://example.org/a
+              oneField:
+                summary: Refill one field in two documents
+                value:
+                  values: http://example.org/a,http://example.org/b
+                  fields: label
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/IndexForm'
+            examples:
+              oneField:
+                value:
+                  fields: label
+      responses:
+        '200':
+          $ref: '#/components/responses/RunReport'
+        '400':
+          description: Unknown field, invalid document URI, a named field whose query cannot be restricted, or an old `config` form field. Nothing was indexed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                unknownField:
+                  value:
+                    errors: ["fields: unknown field 'nope'"]
+                    warnings: []
+                cannotRestrict:
+                  value:
+                    errors: ["type[0]: the query has no #VALUES#, so it cannot be restricted to values; run the field without values"]
+                    warnings: []
+                oldConfig:
+                  value:
+                    errors: ["config: index requests no longer carry a configuration; define fields with POST /api/fields and the data source with PUT /api/settings/dataSource"]
+                    warnings: []
+        '409':
+          $ref: '#/components/responses/NoDataSource'
+        '500':
+          $ref: '#/components/responses/IndexFailure'
+
+  /api/index/rebuild:
+    post:
+      tags: [Index]
+      operationId: rebuildIndex
+      summary: Rebuild the whole index from the data source.
+      description: |
+        Removes all documents and runs the queries of all fields without restriction. Use it
+        after changing field types or queries, or to fill a new index. Waits until other index
+        operations are done; the next search sees the result. Fields and settings are not
+        changed. A failing query does not stop the rebuild; `status` is then `partial`.
+      responses:
+        '200':
+          $ref: '#/components/responses/RunReport'
+        '409':
+          $ref: '#/components/responses/NoDataSource'
+        '500':
+          $ref: '#/components/responses/IndexFailure'
+
+  /api/index/delete:
+    post:
+      tags: [Index]
+      operationId: deleteDocuments
+      summary: Remove single documents from the index.
+      description: |
+        Removes the documents with the given URIs. Other documents, fields and settings are
+        unchanged; the next search no longer finds them. `values` may also be a query
+        parameter or repeated.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeleteForm'
+            examples:
+              two:
+                value:
+                  values: http://example.org/a,http://example.org/b
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeleteForm'
+            examples:
+              one:
+                value:
+                  values: http://example.org/a
+      responses:
+        '200':
+          description: The documents were removed. `deleted` counts the documents that existed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResult'
+              examples:
+                deleted:
+                  value:
+                    status: success
+                    documents:
+                      deleted: 2
+        '400':
+          description: No `values` were given.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                noValues:
+                  value:
+                    errors: ["values: name the documents to delete"]
+                    warnings: []
+        '500':
+          $ref: '#/components/responses/IndexFailure'
+
+  /api/index/clear:
+    post:
+      tags: [Index]
+      operationId: clearIndex
+      summary: Remove all documents from the index.
+      description: |
+        Removes every document. Fields and settings are kept (also across restarts), so a
+        `rebuildIndex` fills the index again.
+      responses:
+        '200':
+          description: The index is empty. `deleted` counts the removed documents.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResult'
+              examples:
+                cleared:
+                  value:
+                    status: success
+                    documents:
+                      deleted: 1250
+        '500':
+          $ref: '#/components/responses/IndexFailure'
+
+components:
+  headers:
+    ETag:
+      description: Hash over a canonical form of the returned configuration; equal definitions give equal ETags, also after a restart.
+      schema:
+        type: string
+
+  parameters:
+    FieldName:
+      name: name
+      in: path
+      required: true
+      description: The field name, as in `listFields`.
+      schema:
+        type: string
+      example: label
+    Query:
+      name: query
+      in: query
+      required: false
+      description: Search text, matched against every field with `search.queryByDefault` true.
+      schema:
+        type: string
+      example: berlin
+    QueryString:
+      name: QueryString
+      in: query
+      required: false
+      deprecated: true
+      description: Old name of `query`, kept for compatibility.
+      schema:
+        type: string
+    Join:
+      name: join
+      in: query
+      required: false
+      description: |
+        Name of a field of type `join` that holds document URIs. The matching documents are
+        scored by the sum of the scores of the documents they point to.
+      schema:
+        type: string
+    Format:
+      name: format
+      in: query
+      required: false
+      description: Result format; overrides `search.format`. See `SearchFormat`.
+      schema:
+        $ref: '#/components/schemas/SearchFormat'
+    MaxResults:
+      name: maxResults
+      in: query
+      required: false
+      description: Maximum number of documents to return; overrides `search.maxResults` and is capped by `search.maxResultsCap`.
+      schema:
+        type: integer
+        minimum: 0
+      example: 10
+    MinScore:
+      name: minScore
+      in: query
+      required: false
+      description: Documents with a lower score are left out; overrides `search.minScore`.
+      schema:
+        type: number
+    ExactMatchBoost:
+      name: exactMatchBoost
+      in: query
+      required: false
+      description: Boost for exact term matches; overrides `search.exactMatchBoost`.
+      schema:
+        type: number
+    PrefixMatchBoost:
+      name: prefixMatchBoost
+      in: query
+      required: false
+      description: Boost for prefix matches; 0 turns them off. Overrides `search.prefixMatchBoost`.
+      schema:
+        type: number
+    FuzzyMatchBoost:
+      name: fuzzyMatchBoost
+      in: query
+      required: false
+      description: Boost for fuzzy matches; 0 turns them off. Overrides `search.fuzzyMatchBoost`.
+      schema:
+        type: number
+    FuzzyEditDistance:
+      name: fuzzyEditDistance
+      in: query
+      required: false
+      description: Edit distance (0 to 2) of fuzzy matches; overrides `search.fuzzyEditDistance`.
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 2
+    FuzzyPrefixLength:
+      name: fuzzyPrefixLength
+      in: query
+      required: false
+      description: Number of leading characters that must match exactly in fuzzy matches; overrides `search.fuzzyPrefixLength`.
+      schema:
+        type: integer
+        minimum: 0
+
+  responses:
+    SearchResult:
+      description: |
+        The matching documents, best first. With `format` `JSON` (default) each document maps
+        field names to lists of values (highlighted where the field has `highlight`) plus
+        `score`. `JSON_RAW` returns the values without highlighting; `JSON_FULL` returns each
+        value as an object with `value` and, for highlighted fields, `highlight`. `XML`
+        returns the same content as XML, transformed with the startup template if one is set.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SearchResult'
+          examples:
+            json:
+              summary: format=JSON
+              value:
+                docs:
+                  - id: ["http://example.org/Berlin"]
+                    label: ["<B>Berlin</B>"]
+                    type: ["City"]
+                    score: ["86.4"]
+            jsonFull:
+              summary: format=JSON_FULL
+              value:
+                docs:
+                  - id: [{value: "http://example.org/Berlin"}]
+                    label: [{value: "Berlin", highlight: "<B>Berlin</B>"}]
+                    score: ["86.4"]
+            empty:
+              summary: Nothing found, or an empty index
+              value:
+                docs: []
+        application/xml:
+          schema:
+            type: string
+          examples:
+            xml:
+              summary: format=XML without a template
+              value: "<results><result><id>http://example.org/Berlin</id><label>Berlin</label><score>86.4</score></result></results>"
+    SearchError:
+      description: The request cannot be turned into a search, for example a malformed numeric, time or geo value.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            badRange:
+              value:
+                errors: ["Invalid numeric range: abc"]
+                warnings: []
+    FieldNotFound:
+      description: No field with this name is defined.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            notFound:
+              value:
+                errors: ["field 'nope' does not exist"]
+                warnings: []
+    RunReport:
+      description: What the run did, per field and query. `status` is `partial` if any query failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RunReport'
+          examples:
+            success:
+              $ref: '#/components/examples/SuccessfulRun'
+            partial:
+              summary: The second label query was rejected by the endpoint
+              value:
+                status: partial
+                documents:
+                  written: 1250
+                  deleted: 0
+                fields:
+                  - name: label
+                    queries:
+                      - query: 0
+                        bindings: 1250
+                        durationMs: 840
+                      - query: 1
+                        bindings: 0
+                        durationMs: 12
+                        error: "QueryExceptionHTTP: Bad Request"
+                warnings: []
+                durationMs: 1210
+            skipped:
+              summary: values without fields; the query of `type` cannot be restricted
+              value:
+                status: success
+                documents:
+                  written: 1
+                  deleted: 0
+                fields:
+                  - name: label
+                    queries:
+                      - query: 0
+                        bindings: 2
+                        durationMs: 15
+                  - name: type
+                    queries:
+                      - query: 0
+                        skipped: true
+                        bindings: 0
+                        durationMs: 0
+                warnings:
+                  - "type[0]: skipped, the query has no #VALUES# and cannot be restricted to the run's documents; the field keeps its values in those documents"
+                durationMs: 40
+    NoDataSource:
+      description: Fields have queries but no data source is set. Set one with `updateDataSource`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            noDataSource:
+              value:
+                errors: ["no data source is configured, set one with PUT /api/settings/dataSource"]
+                warnings: []
+    IndexFailure:
+      description: The index could not be written. Failing queries do not cause this; they are reported in the run report.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            failure:
+              value:
+                errors: ["index run failed: No space left on device"]
+                warnings: []
+
+  examples:
+    LabelField:
+      summary: A text field filled from rdfs:label and searched by default
+      value:
+        name: label
+        type: text
+        search:
+          weight: 10
+          queryByDefault: true
+          required: false
+          exact: false
+          tokenize: true
+          allowPartialMatch: false
+          highlight: true
+          aliases: [name]
+        queries:
+          - "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+    SparqlDataSource:
+      summary: A SPARQL endpoint
+      value:
+        mode: sparql
+        sparqlEndpoint: https://dbpedia.org/sparql
+    DefaultSearchSettings:
+      summary: The defaults
+      value:
+        exactMatchBoost: 10
+        prefixMatchBoost: 7
+        fuzzyMatchBoost: 1
+        fuzzyEditDistance: 2
+        fuzzyPrefixLength: 2
+        maxResults: 100
+        maxResultsCap: 0
+        minScore: 0
+        format: JSON
+        boostFormula: null
+    SuccessfulRun:
+      summary: All queries succeeded
+      value:
+        status: success
+        documents:
+          written: 1250
+          deleted: 3
+        fields:
+          - name: label
+            queries:
+              - query: 0
+                bindings: 1250
+                durationMs: 840
+          - name: type
+            queries:
+              - query: 0
+                bindings: 1300
+                durationMs: 410
+        warnings: []
+        durationMs: 1320
+
+  schemas:
+    Error:
+      type: object
+      description: Body of every 4xx and 5xx response. `errors` says what is wrong, `warnings` what was accepted with a caveat.
+      required: [errors, warnings]
+      properties:
+        errors:
+          type: array
+          description: What is wrong, one message each; field problems are prefixed with `<field>` or `<field>[<query position>]`.
+          items:
+            type: string
+        warnings:
+          type: array
+          description: Caveats; usually empty in error responses.
+          items:
+            type: string
+
+    FieldType:
+      type: string
+      description: |
+        How the values of a field are stored and matched:
+        - `text`: full text, split into words (default).
+        - `string`: one exact term per value, case-sensitive (codes, labels to match whole).
+        - `uri`: like `string`, for URIs.
+        - `ngram`: text split into character n-grams, for substring and autocomplete search.
+        - `numeric`: a whole number (one per document), for range queries and sorting.
+        - `time`: an ISO 8601 date or date-time (one per document), for range queries.
+        - `geo`: a point as `lat,lon` or WKT `Point(lon lat)` (one per document), for distance queries.
+        - `stored`: returned in results but not searchable.
+        - `stored_sorted`: returned and sortable, not searchable.
+        - `join`: URIs of other documents, used with the `join` search parameter.
+      enum: [text, string, uri, ngram, numeric, time, geo, stored, stored_sorted, join]
+      default: text
+
+    SearchDefaults:
+      type: object
+      description: How a field is searched unless a request overrides it with `<field>Weight`, `<field>Exact`, etc.
+      additionalProperties: false
+      properties:
+        weight:
+          type: number
+          description: Weight of matches in this field relative to other fields.
+          default: 1
+        queryByDefault:
+          type: boolean
+          description: Whether the `query` parameter searches this field.
+          default: false
+        required:
+          type: boolean
+          description: Whether documents must match in this field when it is searched.
+          default: false
+        exact:
+          type: boolean
+          description: Only exact term matches, no prefix or fuzzy matches.
+          default: false
+        tokenize:
+          type: boolean
+          description: Split the search text into words; false treats it as one term.
+          default: true
+        allowPartialMatch:
+          type: boolean
+          description: A match on some of the search terms is enough (otherwise all must match).
+          default: false
+        highlight:
+          type: boolean
+          description: Return highlighted values for this field (format `JSON` and `JSON_FULL`).
+          default: false
+        aliases:
+          type: array
+          description: Other parameter names that search this field, e.g. `name` for `label`.
+          items:
+            type: string
+          default: []
+
+    Field:
+      type: object
+      description: |
+        A field of the index: how it is stored (`type`), searched (`search`) and filled
+        (`queries`). In responses all values are present; in requests omitted values take their
+        defaults.
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: Unique name; letters, digits, `_`, `.` and `-`, starting with a letter or `_`. Required for `createField`; may be omitted for `updateField`.
+          pattern: '^[A-Za-z_][A-Za-z0-9_.-]*$'
+          examples: [label]
+        type:
+          $ref: '#/components/schemas/FieldType'
+        search:
+          $ref: '#/components/schemas/SearchDefaults'
+        queries:
+          type: array
+          description: |
+            SPARQL SELECT queries that fill the field. Each projects exactly two named
+            variables (no `*`): the first is the document URI, the second the value; names are
+            free. Put `#VALUES#` inside the WHERE clause so that runs for single documents can
+            restrict the query. The field `id` cannot have queries.
+          items:
+            type: string
+          default: []
+          examples:
+            - ["SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"]
+
+    FieldResponse:
+      type: object
+      description: The stored field after a create or update, and warnings about it.
+      required: [field, warnings]
+      properties:
+        field:
+          $ref: '#/components/schemas/Field'
+        warnings:
+          type: array
+          description: Caveats, e.g. queries without `#VALUES#`.
+          items:
+            type: string
+
+    DataSource:
+      type: object
+      description: |
+        Where index runs read their data from. Each mode needs its own values:
+        - `sparql`: `sparqlEndpoint`.
+        - `tdb`: `tdbPath` of an existing TDB2 database.
+        - `tdb_build`: `tdbPath`, and `dataPath` or `collectionUri`; the database is cleared and loaded from the files at the start of every run.
+        - `memory`: `dataPath` or `collectionUri`; the files are loaded into memory for every run (small data only).
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          description: Kind of data source, see above.
+          enum: [sparql, tdb, tdb_build, memory]
+        sparqlEndpoint:
+          type: string
+          description: URL of the SPARQL endpoint (mode `sparql`).
+        tdbPath:
+          type: string
+          description: Directory of the TDB2 database, on the Lookup host (modes `tdb`, `tdb_build`).
+        dataPath:
+          type: string
+          description: An RDF file or a directory of RDF files (`.ttl`, `.nt`, `.n3`), on the Lookup host (modes `tdb_build`, `memory`).
+        collectionUri:
+          type: string
+          description: URI of a Databus collection whose files are downloaded and loaded (modes `tdb_build`, `memory`).
+
+    DataSourceResponse:
+      type: object
+      description: The stored data source after an update, and warnings.
+      required: [dataSource, warnings]
+      properties:
+        dataSource:
+          $ref: '#/components/schemas/DataSource'
+        warnings:
+          type: array
+          description: Caveats, e.g. an ignored `indexPath`.
+          items:
+            type: string
+
+    SearchFormat:
+      type: string
+      description: |
+        Result format:
+        - `JSON`: values as strings, highlighted where the field has `highlight`.
+        - `JSON_RAW`: values as strings, never highlighted.
+        - `JSON_FULL`: values as objects with `value` and `highlight`.
+        - `XML`: the result as XML, transformed with the template given at startup (`--format-template`).
+      enum: [XML, JSON, JSON_FULL, JSON_RAW]
+
+    SearchSettings:
+      type: object
+      description: Global search settings. Requests can override most of them with parameters of the same name.
+      additionalProperties: false
+      properties:
+        exactMatchBoost:
+          type: number
+          description: Boost for exact term matches.
+          default: 10
+        prefixMatchBoost:
+          type: number
+          description: Boost for prefix matches; 0 turns them off.
+          default: 7
+        fuzzyMatchBoost:
+          type: number
+          description: Boost for fuzzy matches; 0 turns them off.
+          default: 1
+        fuzzyEditDistance:
+          type: integer
+          description: Edit distance of fuzzy matches.
+          minimum: 0
+          maximum: 2
+          default: 2
+        fuzzyPrefixLength:
+          type: integer
+          description: Leading characters that must match exactly in fuzzy matches.
+          minimum: 0
+          default: 2
+        maxResults:
+          type: integer
+          description: Number of documents returned when a request does not say.
+          minimum: 0
+          default: 100
+        maxResultsCap:
+          type: integer
+          description: Upper limit for `maxResults`, also for request values; 0 means no limit.
+          minimum: 0
+          default: 0
+        minScore:
+          type: number
+          description: Documents with a lower score are left out.
+          default: 0
+        format:
+          $ref: '#/components/schemas/SearchFormat'
+        boostFormula:
+          type: [string, 'null']
+          description: |
+            Optional Lucene expression that multiplies the score, over numeric fields and
+            `score`, e.g. `score * ln(2 + population)`. Null for none.
+          default: null
+
+    SearchSettingsResponse:
+      type: object
+      description: The stored search settings after an update, and warnings.
+      required: [search, warnings]
+      properties:
+        search:
+          $ref: '#/components/schemas/SearchSettings'
+        warnings:
+          type: array
+          description: Caveats about the settings.
+          items:
+            type: string
+
+    Settings:
+      type: object
+      description: Both settings blocks.
+      required: [dataSource, search]
+      additionalProperties: false
+      properties:
+        dataSource:
+          description: The data source, or null if none is set yet.
+          oneOf:
+            - $ref: '#/components/schemas/DataSource'
+            - type: 'null'
+        search:
+          $ref: '#/components/schemas/SearchSettings'
+
+    SearchForm:
+      type: object
+      description: The parameters of `searchDocuments` as a form; per-field parameters (`<field>`, `<field>Weight`, ...) are added as further properties.
+      additionalProperties:
+        type: string
+      properties:
+        query:
+          type: string
+          description: Search text for the default fields.
+        join:
+          type: string
+          description: Join field, see `searchDocuments`.
+        format:
+          $ref: '#/components/schemas/SearchFormat'
+        maxResults:
+          type: integer
+          description: Maximum number of documents.
+        minScore:
+          type: number
+          description: Minimum score.
+
+    SearchResult:
+      type: object
+      description: Search result in a JSON format.
+      required: [docs]
+      properties:
+        docs:
+          type: array
+          description: The documents, best first.
+          items:
+            type: object
+            description: Field name → list of values (strings, or objects with `value` and `highlight` for `JSON_FULL`). Always has `id` and `score`.
+            additionalProperties:
+              type: array
+              items:
+                oneOf:
+                  - type: string
+                  - type: object
+                    properties:
+                      value:
+                        type: string
+                        description: The stored value.
+                      highlight:
+                        type: string
+                        description: The value with matches marked.
+
+    IndexForm:
+      type: object
+      description: Parameters of `runIndex`.
+      additionalProperties: false
+      properties:
+        values:
+          type: string
+          description: Document URIs, comma-separated (or the parameter repeated). Restricts the run to these documents.
+          examples: ["http://example.org/a,http://example.org/b"]
+        fields:
+          type: string
+          description: Field names, comma-separated (or repeated). Only these fields are replaced.
+          examples: [label]
+
+    DeleteForm:
+      type: object
+      description: Parameters of `deleteDocuments`.
+      required: [values]
+      additionalProperties: false
+      properties:
+        values:
+          type: string
+          description: URIs of the documents to remove, comma-separated (or the parameter repeated).
+
+    DeleteResult:
+      type: object
+      description: Result of removing documents.
+      required: [status, documents]
+      properties:
+        status:
+          type: string
+          description: Always `success`.
+          enum: [success]
+        documents:
+          type: object
+          required: [deleted]
+          description: Document counts.
+          properties:
+            deleted:
+              type: integer
+              description: Number of documents removed.
+
+    QueryReport:
+      type: object
+      description: What one query did.
+      required: [query, bindings, durationMs]
+      properties:
+        query:
+          type: integer
+          description: Position of the query in the field's `queries`, from 0.
+        skipped:
+          type: boolean
+          description: Present and true if the query did not run because it cannot be restricted to the run's documents.
+        bindings:
+          type: integer
+          description: Number of result rows written as values.
+        durationMs:
+          type: integer
+          description: Time the query took, in milliseconds.
+        error:
+          type: string
+          description: Present if the query failed; the message from the data source.
+
+    FieldReport:
+      type: object
+      description: The queries of one field.
+      required: [name, queries]
+      properties:
+        name:
+          type: string
+          description: The field name.
+        queries:
+          type: array
+          description: One entry per query; empty for a field without queries.
+          items:
+            $ref: '#/components/schemas/QueryReport'
+
+    RunReport:
+      type: object
+      description: What an index run or rebuild did.
+      required: [status, documents, fields, warnings, durationMs]
+      properties:
+        status:
+          type: string
+          description: |
+            - `success`: all queries that ran succeeded.
+            - `partial`: at least one query failed; see `error` in `fields`. The other queries were indexed.
+          enum: [success, partial]
+        documents:
+          type: object
+          description: Document counts.
+          required: [written, deleted]
+          properties:
+            written:
+              type: integer
+              description: Documents written (created or replaced).
+            deleted:
+              type: integer
+              description: Documents removed because no query returned anything for them (or, for a rebuild, that did not come back).
+        fields:
+          type: array
+          description: One entry per field of the run, sorted by name.
+          items:
+            $ref: '#/components/schemas/FieldReport'
+        warnings:
+          type: array
+          description: Caveats, e.g. skipped queries or values that did not fit their field type.
+          items:
+            type: string
+        durationMs:
+          type: integer
+          description: Duration of the run, in milliseconds.
+

@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.HashMap;
+import java.util.List;
 
 import javax.xml.transform.Result;
 import javax.xml.transform.Source;
@@ -43,6 +44,9 @@ public class LookupSearcherServlet extends HttpServlet {
     private static final long serialVersionUID = 102831973239L;
 
     public static final String PATH_REFRESH = "/refresh";
+
+    /** The paths this servlet serves below its mapping. */
+    static final List<String> SUBPATHS = List.of("", PATH_REFRESH);
 
     public static final String QUERY_SUFFIX_WEIGHT = "Weight";
 
@@ -89,6 +93,11 @@ public class LookupSearcherServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        if (PATH_REFRESH.equals(req.getPathInfo())) {
+            resp.setHeader("Allow", "POST");
+            Http.error(resp, HttpServletResponse.SC_METHOD_NOT_ALLOWED, "refresh uses POST");
+            return;
+        }
         if (Http.segment(req) != null) {
             Http.error(resp, HttpServletResponse.SC_NOT_FOUND, "unknown path " + req.getRequestURI());
             return;

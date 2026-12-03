@@ -1,6 +1,9 @@
 package org.dbpedia.lookup.server;
 
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.EnumSet;
 
 import org.dbpedia.lookup.Main;
@@ -16,6 +19,7 @@ import org.eclipse.jetty.servlet.DefaultServlet;
 import org.eclipse.jetty.servlet.FilterHolder;
 import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
+import org.eclipse.jetty.servlet.ServletMapping;
 import org.eclipse.jetty.servlets.CrossOriginFilter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,6 +53,10 @@ public class LookupServer {
     private LookupIndex index;
 
     private Server server;
+
+    private ServletContextHandler context;
+
+    private final List<String> endpoints = new ArrayList<>();
 
     public LookupServer(StartupOptions options) {
         this.options = options;
@@ -93,7 +101,7 @@ public class LookupServer {
         LookupIndexer indexer = new LookupIndexer(index, options.getLogInterval());
 
         server = new Server(options.getPort());
-        ServletContextHandler context = new ServletContextHandler();
+        context = new ServletContextHandler();
         context.setContextPath("/");
         context.setAttribute(ATTRIBUTE_STORE, store);
         context.setAttribute(ATTRIBUTE_INDEX, index);
@@ -112,12 +120,12 @@ public class LookupServer {
 
         context.addFilter(ServiceDescriptionLinkFilter.class, "/api/*", EnumSet.of(DispatcherType.REQUEST));
 
-        context.addServlet(ApiServlet.class, "/api");
         context.addServlet(SwaggerUiServlet.class, SwaggerUiServlet.PATH + "/*");
-        context.addServlet(LookupSearcherServlet.class, "/api/search/*");
-        context.addServlet(FieldsServlet.class, "/api/fields/*");
-        context.addServlet(SettingsServlet.class, "/api/settings/*");
-        context.addServlet(LookupIndexerServlet.class, "/api/index/*");
+        api(ApiServlet.class, "/api", List.of(""));
+        api(LookupSearcherServlet.class, "/api/search", LookupSearcherServlet.SUBPATHS);
+        api(FieldsServlet.class, "/api/fields", FieldsServlet.SUBPATHS);
+        api(SettingsServlet.class, "/api/settings", SettingsServlet.SUBPATHS);
+        api(LookupIndexerServlet.class, "/api/index", LookupIndexerServlet.SUBPATHS);
 
         if (options.getHome() != null) {
             ServletHolder home = new ServletHolder("home", DefaultServlet.class);
@@ -134,6 +142,28 @@ public class LookupServer {
 
     public int getPort() {
         return ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+    }
+
+    private void api(Class<? extends jakarta.servlet.Servlet> servlet, String path, List<String> subpaths) {
+        boolean exact = subpaths.size() == 1 && subpaths.get(0).isEmpty();
+        context.addServlet(servlet, exact ? path : path + "/*");
+        for (String subpath : subpaths) {
+            endpoints.add(path + subpath);
+        }
+    }
+
+    /** The path specs of all registered servlets, e.g. {@code /api/fields/*}. */
+    public List<String> getRoutes() {
+        List<String> routes = new ArrayList<>();
+        for (ServletMapping mapping : context.getServletHandler().getServletMappings()) {
+            routes.addAll(Arrays.asList(mapping.getPathSpecs()));
+        }
+        return routes;
+    }
+
+    /** The API endpoints the servlets serve, as path templates, e.g. {@code /api/fields/{name}}. */
+    public List<String> getEndpoints() {
+        return new ArrayList<>(endpoints);
     }
 
     public ConfigurationStore getStore() {

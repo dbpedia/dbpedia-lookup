@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.dbpedia.lookup.config.ConfigurationException;
 import org.dbpedia.lookup.config.ConfigurationStore;
@@ -41,6 +42,11 @@ public class LookupIndexerServlet extends HttpServlet {
 
     static final String CONFIG = "config";
 
+    static final List<String> OPERATIONS = List.of("run", "rebuild", "delete", "clear");
+
+    /** The paths this servlet serves below its mapping. */
+    static final List<String> SUBPATHS = OPERATIONS.stream().map(o -> "/" + o).collect(Collectors.toList());
+
     private static final MultipartConfigElement MULTIPART = new MultipartConfigElement(
             System.getProperty("java.io.tmpdir"), 16 * 1024 * 1024, 32 * 1024 * 1024, 1024 * 1024);
 
@@ -57,7 +63,7 @@ public class LookupIndexerServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String operation = Http.segment(req);
-        if (operation == null || !List.of("run", "rebuild", "delete", "clear").contains(operation)) {
+        if (operation == null || !OPERATIONS.contains(operation)) {
             Http.error(resp, HttpServletResponse.SC_NOT_FOUND,
                     "unknown index operation, use POST /api/index/run, /rebuild, /delete or /clear");
             return;

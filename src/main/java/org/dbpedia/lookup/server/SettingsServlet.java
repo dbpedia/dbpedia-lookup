@@ -2,6 +2,7 @@ package org.dbpedia.lookup.server;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.dbpedia.lookup.config.ConfigurationException;
@@ -32,6 +33,9 @@ public class SettingsServlet extends HttpServlet {
     static final String DATA_SOURCE = "dataSource";
 
     static final String SEARCH = "search";
+
+    /** The paths this servlet serves below its mapping. */
+    static final List<String> SUBPATHS = List.of("", "/" + DATA_SOURCE, "/" + SEARCH);
 
     private ConfigurationStore store;
 
