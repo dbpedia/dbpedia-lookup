@@ -1,15 +1,35 @@
 version: "1.0"
 indexMode: INDEX_SPARQL_ENDPOINT
-sparqlEndpoint: https://dbpedia.org/sparql
+sparqlEndpoint: https://query.wikidata.org/sparql
 indexFields:
   - fieldName: label
-    documentVariable: resource
+    documentVariable: person
     query: >
-      SELECT ?resource ?label WHERE {
-        {
-          ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
-          FILTER(lang(?label) = 'en')
-          #VALUES#
-        }
-      } 
-      LIMIT 10000
+      SELECT ?person ?label WHERE {
+        ?person <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q5> ;
+                <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+        FILTER(LANG(?label) = "en")
+        #VALUES#
+      }
+      LIMIT 1000
+
+  - fieldName: birthDate
+    documentVariable: person
+    type: time
+    query: >
+      SELECT ?person ?birthDate WHERE {
+        ?person <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q5> ;
+                <http://www.wikidata.org/prop/direct/P569> ?birthDate .
+        #VALUES#
+      }
+      LIMIT 1000
+  - fieldName: location
+    documentVariable: person
+    type: geo
+    query: >
+      SELECT ?person ?location WHERE {
+        ?person <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q5> ;
+                <http://www.wikidata.org/prop/direct/P19> ?birthPlace .  
+        ?birthPlace <http://www.wikidata.org/prop/direct/P625> ?location .  
+      }
+      LIMIT 1000

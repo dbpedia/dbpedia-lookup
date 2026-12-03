@@ -223,5 +223,13 @@ public class LookupConfig {
 
 		return null;
     }
+	
+	  public static LookupConfig getDefault() {
+        LookupConfig cfg = new LookupConfig();
+        cfg.boostFormula = null;
+        cfg.lookupFields = new LookupField[0];
+        cfg.indexPath = "."; // or set later
+        return cfg;
+    }
 }
 

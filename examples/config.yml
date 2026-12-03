@@ -17,6 +17,12 @@ lookupFields:
     tokenize: true
     allowPartialMatch: true
     queryByDefault: true
+  - name: birthDate
+    type: time
+    weight: 1
+  - name: location
+    type: geo
+    weight: 1
   - name: comment
     weight: .2
     highlight: true

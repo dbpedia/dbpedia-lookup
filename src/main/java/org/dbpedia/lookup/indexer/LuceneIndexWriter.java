@@ -1,8 +1,9 @@
 package org.dbpedia.lookup.indexer;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.concurrent.ConcurrentHashMap;
-
 import org.apache.jena.query.QuerySolution;
 import org.apache.jena.query.ResultSet;
 import org.apache.jena.rdf.model.RDFNode;
@@ -10,6 +11,8 @@ import org.apache.lucene.document.Document;
 import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.document.Field;
+import org.apache.lucene.document.LatLonDocValuesField;
+import org.apache.lucene.document.LatLonPoint;
 import org.apache.lucene.document.LongPoint;
 import org.apache.lucene.document.NumericDocValuesField;
 import org.apache.lucene.document.SortedDocValuesField;
@@ -29,6 +32,7 @@ import org.dbpedia.lookup.Constants;
 import org.dbpedia.lookup.config.IndexField;
 import org.dbpedia.lookup.config.LookupConfig;
 import org.dbpedia.lookup.config.LookupField;
+import org.dbpedia.lookup.TimeUtils;
 import org.slf4j.Logger;
 
 public class LuceneIndexWriter {
@@ -192,6 +196,41 @@ public class LuceneIndexWriter {
 					doc.add(new LongPoint(field, value));
 					doc.add(new NumericDocValuesField(field, value));
 					break;
+				case Constants.CONFIG_FIELD_TYPE_TIME:
+					try {
+						// Attempt to parse ISO 8601 formatted datetime
+						valueString = TimeUtils.GetISO8601Z(valueString);
+						Instant instant = Instant.parse(valueString);
+						long epochMillis = instant.toEpochMilli();
+						doc.removeFields(field);
+						doc.add(new StoredField(field, instant.toString()));
+						doc.add(new LongPoint(field, epochMillis));
+						doc.add(new NumericDocValuesField(field, epochMillis));
+					} catch (DateTimeParseException e) {
+						logger.warn("Failed to parse datetime value for <" + documentId + ">: " + valueString + ". Expecting ISO 8601 datetime string", e);
+					}
+					break;
+				case Constants.CONFIG_FIELD_TYPE_GEO:
+					try {
+						valueString = ToLatLonString(valueString);
+						// Expecting something like "52.5200,13.4050"
+						String[] parts = valueString.split(",");
+						if (parts.length == 2) {
+							double lat = Double.parseDouble(parts[0].trim());
+							double lon = Double.parseDouble(parts[1].trim());
+
+							// Store original string (or lat/lon separately)
+							doc.removeFields(field);
+							doc.add(new StoredField(field, valueString));
+							doc.add(new LatLonPoint(field, lat, lon));
+							doc.add(new LatLonDocValuesField(field, lat, lon));
+						} else {
+							logger.warn("Invalid geo format for <" + documentId + ">: " + valueString);
+						}
+					} catch (NumberFormatException e) {
+						logger.warn("Failed to parse geo coordinates for <" + documentId + ">: " + valueString, e);
+					}
+					break;
 				case Constants.CONFIG_FIELD_TYPE_STORED:
 					doc.add(new StoredField(field, valueString));
 					break;
@@ -216,6 +255,39 @@ public class LuceneIndexWriter {
 			e.printStackTrace();
 		}
 	}
+
+	/**
+	 * TODO: Add more checks here
+	 * @param valueString
+	 * @return
+	 */
+	private String ToLatLonString(String valueString) {
+		// If the string doesn't start with "Point(", assume it's already in the correct format
+		if (valueString == null || !valueString.startsWith("Point(")) {
+			return valueString;  // Return as is if it doesn't need processing
+		}
+	
+		// Remove "Point(" from the start and ")" from the end
+		String coordinates = valueString.substring(6, valueString.length() - 1);
+		
+		// Split the string by space to separate latitude and longitude
+		String[] parts = coordinates.split(" ");
+		if (parts.length != 2) {
+			throw new IllegalArgumentException("Invalid coordinate format: " + valueString);
+		}
+	
+		// Parse latitude and longitude as doubles
+		try {
+			double lon = Double.parseDouble(parts[0].trim());  // Longitude is first
+			double lat = Double.parseDouble(parts[1].trim());  // Latitude is second
+	
+			// Return the coordinates as a comma-separated string
+			return lat + ", " + lon;
+		} catch (NumberFormatException e) {
+			throw new IllegalArgumentException("Invalid number format in coordinates: " + valueString, e);
+		}
+	}
+	
 
 	private Document findDocument(String documentId) throws IOException {
 
@@ -289,8 +361,8 @@ public class LuceneIndexWriter {
 				
 				}
 
-				// Remove all numeric index fields and re-add them to the document as
-				// NumericDocValuesField (plus StoredField for retrieval)
+				// Remove all numeric/time index fields and re-add them to the document as
+				// NumericDocValuesField / LongPoint (plus StoredField for retrieval)
 				if (fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_NUMERIC)) {
 
 					// Fetch the field with the given index field name (does not support
@@ -312,6 +384,68 @@ public class LuceneIndexWriter {
 						document.add(new LongPoint(field.getName(), value));
 					}
 				}
+
+				// Remove all numeric/time index fields and re-add them to the document as
+				// NumericDocValuesField / LongPoint (plus StoredField for retrieval)
+				if (fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_TIME)) {
+
+					// Fetch the field with the given index field name (does not support
+					// multi-values)
+					IndexableField timeField = document.getField(field.getName());
+
+					// Only do this if a field with the given field name exists
+					if (timeField != null) {
+
+						String value = null;
+
+						try {
+							// Fetch the field string value:
+							value = timeField.stringValue();
+							Instant instant = Instant.parse(value);
+							long epochMillis = instant.toEpochMilli();
+
+							// Remove all fields with the respective name
+							document.removeFields(field.getName());
+
+							// Re-add the fields
+							document.add(new NumericDocValuesField(field.getName(), epochMillis));
+							document.add(new StoredField(field.getName(), value));
+							document.add(new LongPoint(field.getName(), epochMillis));
+						} catch (DateTimeParseException e) {
+							logger.warn("Danger! Fetched time field was not ISO 8601 for <" + documentId + ">: " + value, e);
+						}
+					}
+				}
+
+				// Remove and readd geo
+				// LatLonDocValuesField / LatLonPoint (plus StoredField for retrieval)
+				if (fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_GEO)) {
+					IndexableField geoField = document.getField(field.getName());
+				
+					String value = null;
+
+					if (geoField != null) {
+						
+						try {
+							value = geoField.stringValue(); // Expecting "lat,lon"
+							String[] parts = value.split(",");
+							if (parts.length == 2) {
+								double lat = Double.parseDouble(parts[0].trim());
+								double lon = Double.parseDouble(parts[1].trim());
+				
+								document.removeFields(field.getName());
+				
+								// Re-add geo fields
+								document.add(new LatLonPoint(field.getName(), lat, lon));
+								document.add(new LatLonDocValuesField(field.getName(), lat, lon));
+								document.add(new StoredField(field.getName(), value));
+							}
+						} catch (NumberFormatException e) {
+							logger.warn("Danger! Fetched invalid geo field value for <" + documentId + ">: " + value, e);
+						}
+					}
+				}
+
 			}
 
 			return document;

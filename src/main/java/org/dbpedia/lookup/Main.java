@@ -1,5 +1,12 @@
 package org.dbpedia.lookup;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Paths;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
 import org.apache.commons.cli.DefaultParser;
@@ -32,21 +39,13 @@ import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.DispatcherType;
 
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Paths;
-import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.Map;
-
 /**
  * Run to start a jetty server that hosts the lookup servlet and makes it
- * accessible
- * via HTTP
+ * accessible via HTTP
  */
 public class Main {
 
-	final static Logger logger = LoggerFactory.getLogger(LookupIndexerServlet.class);
+    final static Logger logger = LoggerFactory.getLogger(LookupIndexerServlet.class);
 
     public static final String CONFIG_PATH = "configpath";
 
@@ -74,9 +73,8 @@ public class Main {
 
     /**
      * Run to start a jetty server that hosts the lookup servlet and makes it
-     * accessible
-     * via HTTP
-     * 
+     * accessible via HTTP
+     *
      * @param args
      * @throws Exception
      */
@@ -86,6 +84,8 @@ public class Main {
         String configPath = null;
         String resourceBasePath = null;
         int port = 8082;
+
+        log.info("1.0.3");
 
         Options options = new Options();
         options.addOption(CLI_OPT_CONFIG, CLI_OPT_CONFIG_LONG, true, CLI_OPT_CONFIG_HELP);
@@ -112,15 +112,14 @@ public class Main {
             }
 
         } catch (org.apache.commons.cli.ParseException e1) {
-            e1.printStackTrace();
         }
 
         if (configPath == null) {
             log.error("No config specified");
             return;
         }
-        LookupConfig lookupConfig = null;
-		
+        LookupConfig lookupConfig;
+
         try {
             lookupConfig = LookupConfig.Load(configPath);
         } catch (Exception e) {
@@ -131,9 +130,9 @@ public class Main {
 
         if (resourceBasePath == null) {
             File configFile = new File(configPath);
-            resourceBasePath = configFile.getParent().toString();
+            resourceBasePath = configFile.getParent();
         }
-       
+
         IndexWriterConfig indexWriterConfig = new IndexWriterConfig(createAnalyzer(lookupConfig));
         indexWriterConfig.setOpenMode(IndexWriterConfig.OpenMode.CREATE_OR_APPEND);
         indexWriterConfig.setMaxBufferedDocs(lookupConfig.getMaxBufferedDocs());
@@ -164,7 +163,7 @@ public class Main {
         context.setAttribute("SEARCHER", searcher);
 
         context.setContextPath("/");
-        context.setWelcomeFiles(new String[] { "index.html" });
+        context.setWelcomeFiles(new String[]{"index.html"});
         context.setResourceBase(resourceBasePath);
 
         FilterHolder cors = context.addFilter(CrossOriginFilter.class, "/*", EnumSet.of(DispatcherType.REQUEST));
@@ -188,15 +187,19 @@ public class Main {
 
         // Add handlers for the index html and the API servlet
         HandlerList handlers = new HandlerList();
-        handlers.setHandlers(new Handler[] { context });
+        handlers.setHandlers(new Handler[]{context});
         server.setHandler(handlers);
         server.start();
 
         boolean running = true;
-        
+
         while (running) {
-            Thread.sleep(1000);
-            continue;
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
         }
 
         log.info("EXITING. STOPPING SERVER.");
@@ -204,85 +207,75 @@ public class Main {
     }
 
     /**
-     * Creates a watch service that watches for changes in the index directory. Any
-     * change in the index
-     * structure will trigger a restart of the jetty server and thus a refresh of
-     * the index searcher.
-     * 
+     * Creates a watch service that watches for changes in the index directory.
+     * Any change in the index structure will trigger a restart of the jetty
+     * server and thus a refresh of the index searcher.
+     *
      * @param configPath
      * @throws Exception
      * @throws IOException
      * @throws InterruptedException
-  
-    private static void watchIndex(String configPath) throws Exception, IOException, InterruptedException {
-        LookupConfig queryConfig = LookupConfig.Load(configPath);
+     *
+     * private static void watchIndex(String configPath) throws Exception,
+     * IOException, InterruptedException { LookupConfig queryConfig =
+     * LookupConfig.Load(configPath);
+     *
+     *      *WatchService watcher = FileSystems.getDefault().newWatchService();
+     *
+     *      *File indexDirectoryFile = new File(queryConfig.getIndexPath());
+     * indexDirectoryFile.mkdirs();
+     *
+     *      *Path indexDirectory = Paths.get(queryConfig.getIndexPath());
+     * indexDirectory.register(watcher, StandardWatchEventKinds.ENTRY_CREATE,
+     * StandardWatchEventKinds.ENTRY_MODIFY);
+     *
+     *      *while (true) {
+     *
+     *      *Thread.sleep(1000); WatchKey key = watcher.poll();
+     *
+     *      *if (key == null) { continue; }
+     *
+     *      *for (WatchEvent<?> event : key.pollEvents()) { WatchEvent.Kind<?> kind
+     * = event.kind();
+     *
+     *      *if (kind == StandardWatchEventKinds.OVERFLOW) { continue; }
+     *
+     *      *server.stop(); server.start(); break; }
+     *
+     *      *if (!key.isValid()) { log.info("key is INVALID!"); }
+     *
+     *      *key.reset(); }
+     *
+     *      *}
+     */
+    private static Analyzer createAnalyzer(LookupConfig config) {
 
-        WatchService watcher = FileSystems.getDefault().newWatchService();
+        Map<String, Analyzer> analyzerPerField = new HashMap<>();
 
-        File indexDirectoryFile = new File(queryConfig.getIndexPath());
-        indexDirectoryFile.mkdirs();
+        if (config.getLookupFields() != null) {
+            for (LookupField field : config.getLookupFields()) {
 
-        Path indexDirectory = Paths.get(queryConfig.getIndexPath());
-        indexDirectory.register(watcher,
-                StandardWatchEventKinds.ENTRY_CREATE,
-                StandardWatchEventKinds.ENTRY_MODIFY);
+                String fieldType = field.getType();
 
-        while (true) {
-
-            Thread.sleep(1000);
-            WatchKey key = watcher.poll();
-
-            if (key == null) {
-                continue;
-            }
-
-            for (WatchEvent<?> event : key.pollEvents()) {
-                WatchEvent.Kind<?> kind = event.kind();
-
-                if (kind == StandardWatchEventKinds.OVERFLOW) {
+                if (fieldType == null) {
                     continue;
                 }
 
-                server.stop();
-                server.start();
-                break;
-            }
+                if (fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_STRING)) {
+                    analyzerPerField.put(field.getName(), new StringPhraseAnalyzer());
+                }
 
-            if (!key.isValid()) {
-                log.info("key is INVALID!");
-            }
+                if (fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_NGRAM)) {
+                    analyzerPerField.put(field.getName(), new NGramAnalyzer());
+                }
 
-            key.reset();
+                if (fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_URI)) {
+                    analyzerPerField.put(field.getName(), new UriAnalyzer());
+                }
+            }
         }
 
-    }   */
-
-    private static Analyzer createAnalyzer(LookupConfig config) {
-
-		Map<String, Analyzer> analyzerPerField = new HashMap<String, Analyzer>();
-
-		for (LookupField field : config.getLookupFields()) {
-
-			String fieldType = field.getType();
-
-			if (fieldType == null) {
-				continue;
-			}
-
-			if (fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_STRING)) {
-				analyzerPerField.put(field.getName(), new StringPhraseAnalyzer());
-			}
-
-			if(fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_NGRAM)) {
-				analyzerPerField.put(field.getName(), new NGramAnalyzer());
-			}
-
-			if(fieldType.contentEquals(Constants.CONFIG_FIELD_TYPE_URI)) {
-				analyzerPerField.put(field.getName(), new UriAnalyzer());
-			}
-		}
-
-		Analyzer analyzer = new PerFieldAnalyzerWrapper(new StandardAnalyzer(), analyzerPerField);
-		return analyzer;
-	}
+        Analyzer analyzer = new PerFieldAnalyzerWrapper(new StandardAnalyzer(), analyzerPerField);
+        return analyzer;
+    }
 }

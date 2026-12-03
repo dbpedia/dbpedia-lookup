@@ -23,6 +23,10 @@ public class Constants {
 	public static final String CONFIG_FIELD_FORMAT_JSON_RAW = "JSON_RAW";
 
 	public static final String CONFIG_FIELD_TYPE_NUMERIC = "numeric";
+	
+	public static final String CONFIG_FIELD_TYPE_TIME = "time";
+	
+	public static final String CONFIG_FIELD_TYPE_GEO = "geo";
 
 	public static final String CONFIG_FIELD_TYPE_STORED = "stored";
 

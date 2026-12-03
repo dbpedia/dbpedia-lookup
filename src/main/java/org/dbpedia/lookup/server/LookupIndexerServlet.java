@@ -4,12 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
-import jakarta.servlet.MultipartConfigElement;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServlet;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.Part;
 
 import org.apache.lucene.index.IndexWriter;
 import org.dbpedia.lookup.config.IndexConfig;
@@ -18,6 +12,13 @@ import org.dbpedia.lookup.searcher.LookupSearcher;
 import org.eclipse.jetty.server.Request;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import jakarta.servlet.MultipartConfigElement;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.Part;
 
 /**
  * HTTP Servlet with handlers for the single lookup API request "/api/search"
@@ -151,7 +152,6 @@ public class LookupIndexerServlet extends HttpServlet {
 
 		// Respond to the request
 		res.setStatus(HttpServletResponse.SC_OK);
-		return;
 	}
 
 
