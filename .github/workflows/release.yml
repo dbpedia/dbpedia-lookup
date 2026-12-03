@@ -30,7 +30,7 @@ jobs:
       # Pre-releases get their version tag only and do not move :latest
       PRERELEASE: ${{ github.event_name == 'release' && github.event.release.prerelease || false }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
@@ -64,11 +64,11 @@ jobs:
           echo "Releasing $VERSION (pre-release: $PRERELEASE)"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # Same build stage as the image, so the release jar and the jar in the image are identical
       - name: Build the jar
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           target: jar
           outputs: type=local,dest=dist
@@ -86,13 +86,13 @@ jobs:
           gh release upload "$TAG" lookup.jar lookup.jar.sha256 --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push the image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           push: true
           platforms: linux/amd64,linux/arm64
