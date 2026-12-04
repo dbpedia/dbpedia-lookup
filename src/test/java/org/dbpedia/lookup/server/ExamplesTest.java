@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 
@@ -20,6 +22,21 @@ public class ExamplesTest {
             ConfigFile file = ConfigFile.read(Paths.get("examples", name).toString());
             assertFalse(name, file.isLegacy());
             assertFalse(name, file.getConfiguration().fields().isEmpty());
+        }
+    }
+
+    /** As in the README: curl -X PUT /api/config -H 'Content-Type: application/yaml' --data-binary @examples/... */
+    @Test
+    public void newFormatExamplesCanBeSentToARunningLookup() throws Exception {
+        try (TestLookup lookup = TestLookup.start()) {
+            for (String name : List.of("dbpedia.yml", "wikidata-people.yml", "ontology-files.yml", "databus-collection.yml")) {
+                String yaml = Files.readString(Paths.get("examples", name));
+                HttpResponse<String> response = lookup.put("/api/config", yaml, "application/yaml");
+
+                assertEquals(name + ": " + response.body(), 200, response.statusCode());
+                assertEquals(name, ConfigFile.read(Paths.get("examples", name).toString()).getConfiguration(),
+                        ConfigFile.read(lookup.configFile().toString()).getConfiguration());
+            }
         }
     }
 

@@ -98,27 +98,52 @@ final class Http {
      * empty or invalid body.
      */
     static JsonNode readJsonObject(HttpServletRequest req, String what) throws IOException {
-        String contentType = req.getContentType();
-        if (contentType != null) {
-            String mediaType = contentType.split(";")[0].trim().toLowerCase(java.util.Locale.ROOT);
-            if (!mediaType.equals(JSON) && !mediaType.endsWith("+json")) {
-                throw new ConfigurationException(415, "the request body must be JSON (Content-Type: application/json), got "
-                        + mediaType);
-            }
+        return readObject(req, what, false);
+    }
+
+    /**
+     * Reads a JSON or YAML request body that must be an object (a map). 415 for another content
+     * type, 400 for an empty or invalid body.
+     */
+    static JsonNode readJsonOrYamlObject(HttpServletRequest req, String what) throws IOException {
+        return readObject(req, what, true);
+    }
+
+    private static JsonNode readObject(HttpServletRequest req, String what, boolean allowYaml) throws IOException {
+        String mediaType = mediaType(req);
+        boolean yaml = allowYaml && isYaml(mediaType);
+        if (mediaType != null && !yaml && !mediaType.equals(JSON) && !mediaType.endsWith("+json")) {
+            throw new ConfigurationException(415, allowYaml
+                    ? "the request body must be JSON (Content-Type: application/json) or YAML (Content-Type: application/yaml), got "
+                            + mediaType
+                    : "the request body must be JSON (Content-Type: application/json), got " + mediaType);
         }
+        String format = yaml ? "YAML map" : "JSON object";
         String body = body(req);
         if (body.isBlank()) {
-            throw new ConfigurationException(400, what + ": the request body is empty, send a JSON object");
+            throw new ConfigurationException(400, what + ": the request body is empty, send a " + format);
         }
         try {
-            JsonNode node = Json.readJson(body);
+            JsonNode node = yaml ? Json.readTree(body) : Json.readJson(body);
             if (node == null || !node.isObject()) {
-                throw new ConfigurationException(400, what + ": the request body must be a JSON object");
+                throw new ConfigurationException(400, what + ": the request body must be a " + format);
             }
             return node;
         } catch (JsonProcessingException e) {
-            throw new ConfigurationException(400, what + ": invalid JSON: " + e.getOriginalMessage());
+            throw new ConfigurationException(400, what + ": invalid " + (yaml ? "YAML" : "JSON") + ": "
+                    + e.getOriginalMessage());
         }
+    }
+
+    /** The media type of the request body, lower case without parameters, or null. */
+    private static String mediaType(HttpServletRequest req) {
+        String contentType = req.getContentType();
+        return contentType == null ? null : contentType.split(";")[0].trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static boolean isYaml(String mediaType) {
+        return mediaType != null && (mediaType.equals("application/yaml") || mediaType.equals("application/x-yaml")
+                || mediaType.equals("text/yaml") || mediaType.equals("text/x-yaml") || mediaType.endsWith("+yaml"));
     }
 
     static void error(HttpServletResponse resp, ConfigurationException e) throws IOException {

@@ -187,11 +187,118 @@ public class ConfigApiTest {
     }
 
     @Test
-    public void rootPutIs405AndUnknownBlockIs404() throws Exception {
-        HttpResponse<String> put = lookup.put("/api/config", "{}");
-        assertEquals(405, put.statusCode());
-        assertTrue(put.body(), put.body().contains("/api/config/dataSources") && put.body().contains("/api/config/fields"));
+    public void unknownBlockIs404() throws Exception {
         assertEquals(404, lookup.get("/api/config/nope").statusCode());
         assertEquals(404, lookup.put("/api/config/nope", "{}").statusCode());
+    }
+
+    static final String WHOLE_JSON = "{\"dataSources\":{\"dbpedia\":" + SPARQL + "},"
+            + "\"search\":{\"maxResults\":20},"
+            + "\"fields\":{\"label\":{\"type\":\"text\",\"search\":{\"queryByDefault\":true},"
+            + "\"queries\":[\"SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }\"]}}}";
+
+    static final String WHOLE_YAML = String.join("\n",
+            "dataSources:",
+            "  dbpedia:",
+            "    mode: sparql",
+            "    sparqlEndpoint: http://example.org/sparql",
+            "search:",
+            "  maxResults: 20",
+            "fields:",
+            "  label:",
+            "    type: text",
+            "    search:",
+            "      queryByDefault: true",
+            "    queries:",
+            "      - >",
+            "        SELECT ?s ?l WHERE {",
+            "          ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l .",
+            "          #VALUES#",
+            "        }",
+            "");
+
+    @Test
+    public void putWholeConfigurationAsJson() throws Exception {
+        HttpResponse<String> response = lookup.put("/api/config", WHOLE_JSON);
+
+        assertEquals(response.body(), 200, response.statusCode());
+        assertTrue(response.headers().firstValue("ETag").isPresent());
+        JsonNode stored = json(response).get("configuration");
+        assertEquals("http://example.org/sparql", stored.get("dataSources").get("dbpedia").get("sparqlEndpoint").asText());
+        assertEquals(20, stored.get("search").get("maxResults").asInt());
+        assertEquals(List.of("label"), names(stored.get("fields")));
+        assertTrue(json(response).get("warnings").isArray());
+
+        HttpResponse<String> read = lookup.get("/api/config");
+        assertEquals(stored, json(read));
+        assertEquals(response.headers().firstValue("ETag"), read.headers().firstValue("ETag"));
+        ConfigFile file = ConfigFile.read(lookup.configFile().toString());
+        assertEquals(List.of("label"), file.getConfiguration().fieldNames());
+    }
+
+    @Test
+    public void putWholeConfigurationAsYaml() throws Exception {
+        for (String contentType : List.of("application/yaml", "application/x-yaml", "text/yaml; charset=utf-8")) {
+            lookup.put("/api/config", "{}");
+            HttpResponse<String> response = lookup.put("/api/config", WHOLE_YAML, contentType);
+
+            assertEquals(contentType + ": " + response.body(), 200, response.statusCode());
+            JsonNode read = json(lookup.get("/api/config"));
+            assertEquals(List.of("dbpedia"), names(read.get("dataSources")));
+            assertEquals(20, read.get("search").get("maxResults").asInt());
+            assertTrue(read.get("fields").get("label").get("queries").get(0).get("query").asText().contains("#VALUES#"));
+        }
+    }
+
+    @Test
+    public void putWholeConfigurationReplacesEverything() throws Exception {
+        lookup.put("/api/config", WHOLE_JSON);
+
+        HttpResponse<String> response = lookup.put("/api/config", "fields:\n  title: {}\n", "application/yaml");
+
+        assertEquals(response.body(), 200, response.statusCode());
+        JsonNode read = json(lookup.get("/api/config"));
+        assertEquals(List.of(), names(read.get("dataSources")));
+        assertEquals("omitted search settings are reset to their defaults", 100, read.get("search").get("maxResults").asInt());
+        assertEquals(List.of("title"), names(read.get("fields")));
+    }
+
+    @Test
+    public void invalidWholeConfigurationIs400AndKeepsTheOldOne() throws Exception {
+        lookup.put("/api/config", WHOLE_JSON);
+        JsonNode before = json(lookup.get("/api/config"));
+
+        HttpResponse<String> unknownSource = lookup.put("/api/config",
+                "{\"fields\":{\"label\":{\"queries\":[{\"source\":\"nope\",\"query\":\"SELECT ?s ?l WHERE { ?s ?p ?l . #VALUES# }\"}]}}}");
+        HttpResponse<String> unknownKey = lookup.put("/api/config", "lookupFields: []\n", "application/yaml");
+        HttpResponse<String> notAMap = lookup.put("/api/config", "- a\n- b\n", "application/yaml");
+        HttpResponse<String> badYaml = lookup.put("/api/config", "fields: [\n", "application/yaml");
+        HttpResponse<String> empty = lookup.put("/api/config", "", "application/yaml");
+
+        for (HttpResponse<String> response : List.of(unknownSource, unknownKey, notAMap, badYaml, empty)) {
+            assertEquals(response.body(), 400, response.statusCode());
+            assertTrue(response.body(), json(response).get("errors").size() > 0);
+        }
+        assertEquals(before, json(lookup.get("/api/config")));
+    }
+
+    @Test
+    public void putWholeConfigurationOtherContentTypeIs415() throws Exception {
+        HttpResponse<String> response = lookup.put("/api/config", "fields: {}", "text/plain");
+
+        assertEquals(response.body(), 415, response.statusCode());
+        assertTrue(response.body(), response.body().contains("YAML"));
+    }
+
+    @Test
+    public void putWholeConfigurationChecksIfMatch() throws Exception {
+        String etag = lookup.get("/api/config").headers().firstValue("ETag").get();
+        lookup.put("/api/config/search", "{\"maxResults\":5}");
+
+        assertEquals(412, lookup.putIfMatch("/api/config", WHOLE_JSON, etag).statusCode());
+        assertEquals(5, json(lookup.get("/api/config/search")).get("maxResults").asInt());
+
+        String current = lookup.get("/api/config").headers().firstValue("ETag").get();
+        assertEquals(200, lookup.putIfMatch("/api/config", WHOLE_JSON, current).statusCode());
     }
 }

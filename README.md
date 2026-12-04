@@ -46,12 +46,20 @@ Each query returns pairs: the first variable is the document (here a DBpedia res
 second a value of the field. `#VALUES#` is where Lookup restricts the query to the resources
 of a run.
 
-Start Lookup with the example. Configuration and index live in `./data`:
+Start Lookup with the example. Lookup reads its configuration from `data/config.yml`
+(in the image `/data/config.yml`), and only under exactly this name, so copy the example there:
 
 ```
 mkdir -p data && cp examples/dbpedia.yml data/config.yml
 docker run -p 8082:8082 -v $(pwd)/data:/data ghcr.io/dbpedia/lookup:latest
 # or: java -jar lookup.jar
+```
+
+Lookup is already running? Send the example instead; it is saved as `data/config.yml`:
+
+```
+curl -X PUT http://localhost:8082/api/config -H 'Content-Type: application/yaml' \
+  --data-binary @examples/dbpedia.yml
 ```
 
 Index two resources, then search:
@@ -67,8 +75,9 @@ Databus collections.
 
 ### Changing the configuration
 
-Edit `config.yml` while Lookup is stopped, or change it over HTTP while it runs; every change
-over HTTP is written back to the file. Open [http://localhost:8082/api](http://localhost:8082/api)
+Edit `config.yml` while Lookup is stopped, or change it over HTTP while it runs: the whole
+configuration with `PUT /api/config`, or one data source, field or the search settings at a
+time. Every change over HTTP is written back to the file. Open [http://localhost:8082/api](http://localhost:8082/api)
 in a browser for the API documentation, where you can also send the requests. The
 [server documentation](./doc/server.md) explains all settings.
 
