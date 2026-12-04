@@ -1,211 +1,356 @@
-# Lookup Searcher
+# Lookup Server
 
-## About
+Lookup is one HTTP server that holds a Lucene index, its configuration file, and the API to
+search, configure and fill it. The complete API reference is served by Lookup itself:
 
-The lookup searcher is a Lucene query generator using its query builder framework. It is made accessible via a servlet that is hosted on the Lookup's jetty HTTP server. The servlet provides:
+* `GET /api` — the OpenAPI 3.1 description as JSON (`Accept: application/yaml` for YAML)
+* open `http://localhost:8082/api` in a browser for interactive documentation where you can
+  send requests
 
-* a HTML homepage with a search window 
-* a search API at `/api/search`
-* an indexing API at 
-    * `/api/index/run`
-    * `/api/index/clear`
+This page explains the concepts and the configuration. For indexing see [indexing.md](./indexing.md).
 
+> **Security:** the configuration and index endpoints (`/api/config/*`, `/api/index/*`) are not authenticated. Do not make them publicly reachable; expose only
+> `/api/search` (for example through a reverse proxy).
 
+## Starting
 
-### Example Configuration
+Lookup starts without any argument:
 
-The [example configuration](../examples/lookup-config.yml) used above looks as follows
-
-```yaml
-version: "1.0"
-indexPath: ./index
-maxBufferedDocs: 1000000
-logInterval: 1
-exactMatchBoost: 10
-prefixMatchBoost: 7
-fuzzyMatchBoost: 1
-fuzzyEditDistance: 2
-fuzzyPrefixLength: 2
-maxResults: 10000
-format: JSON
-minScore: 0.1
-lookupFields:
-  - name: id
-    weight: 10
-    exact: true
-    highlight: false
-    tokenize: false
-    queryByDefault: false
-  - name: label
-    weight: 1
-    highlight: true
-    tokenize: true
-    allowPartialMatch: true
-    queryByDefault: true
-  - name: comment
-    weight: .2
-    highlight: true
-    tokenize: true
-    allowPartialMatch: true
-    queryByDefault: true
+```
+java -jar lookup.jar
+docker run -p 8082:8082 -v $(pwd)/data:/data ghcr.io/dbpedia/lookup:latest
 ```
 
-The configuration holds a path to the index structure that will be used for searching along with a list of variables used for scoring results. Please refer to the [configuration documentation](#configuration) for more detailed explanations.
+Everything Lookup keeps is in its data directory (`./data`, in the image `/data`):
 
-The [queryFields](#queryfields) variable holds the most important information with a list of objects describing fields that the searcher can potentially include in the search. Each query field spefifies a field name that should be present in the index structure (as specified in the index configuration). Each field can be given default settings for score weights and other properties, such as an indicator if query inputs should be tokenized for a specific field.
+```
+data/
+  config.yml   the configuration: data sources, search settings, fields
+  index/       the Lucene index
+```
 
-## Configuration
+Without a `config.yml` Lookup has no data sources, default search settings and no fields, and
+searches return `{"docs":[]}` until something is indexed. To start from an example, copy it:
+`cp examples/dbpedia.yml data/config.yml`.
 
-### indexPath
-The index path points to the directory holding the index structure (*absolute* or *relative to the configuration file*). This is usually the folder containing the result of the lookup indexer.
+| Option | Default | Meaning |
+|---|---|---|
+| `-p`, `--port <port>` | `8082` | HTTP port |
+| `--data <dir>` | `./data` (image: `/data`) | Data directory with `config.yml` and `index/` |
+| `-c`, `--config <file>` | — | Deprecated, see [below](#deprecated--c) |
+| `--max-buffered-docs <n>` | Lucene's default | Flush the index writer after `n` buffered documents |
+| `--log-interval <n>` | none | Log every `n`-th binding during index runs |
+| `--format-template <file>` | — | XSLT template applied to `format=XML` search results |
+| `-h`, `--home <dir>` | — | Directory with static files (e.g. `index.html`) served at `/` |
+| `--help` | | Show the options |
 
-### exactMatchBoost
-Denotes a multiplier that is applied to any result score if the search term matches a document field value exactly. Can be overriden via HTTP query parameter (e.g. `...&exactMatchBoost=100`).
+Port, data directory and indexer tuning are startup options only; they cannot be changed over
+HTTP.
 
-### prefixMatchBoost
-Denotes a multiplier this is applied to any result score if the search term is a prefix of a document field value. Can be overriden via HTTP query parameter (e.g. `...&prefixMatchBoost=100`).
+## Configuration model
 
-### fuzzyMatchBoost
-Denotes a multiplier this is applied to any result score if the search term roughly matches a document field value. Can be overriden via HTTP query parameter (e.g. `...&fuzzyMatchBoost=100`).
+The configuration has three parts, all readable and changeable over HTTP and all in
+`config.yml`:
 
-### fuzzyEditDistance
-Denotes the maximum edit distance between a search input and a document field such that it is still considered a fuzzy match.
+* **dataSources** (`/api/config/dataSources/{name}`): where index runs read their data from,
+  by a name of your choice
+* **search** (`/api/config/search`): global search settings
+* **fields** (`/api/config/fields/{name}`): what the index holds, how it is filled and how it
+  is searched
 
-### fuzzyPrefixLength
-This is the number of characters at the start of a term that must be identical (not fuzzy) to the query term if the query is to match that term.
+The paths mirror the file: `/api/config/fields/label` is `fields.label` in `config.yml`.
+Request bodies are JSON (`Content-Type: application/json`, otherwise 415); the file is YAML.
 
-### maxBufferedDocs
-Configuration value passed to the lucene indexer (see [setMaxBufferedDocs()](https://lucene.apache.org/core/8_1_1/core/org/apache/lucene/index/IndexWriterConfig.html#setMaxBufferedDocs-int-)).
+**A configuration change only changes the configuration.** Nothing is indexed, removed or
+marked. Search defaults and search settings apply from the next search request; a field's
+`type` and `queries` and the data sources apply to index runs started after the change. To apply
+new queries or types to existing documents, run the index (see [indexing.md](./indexing.md)).
 
-### maxResults
-The maximum number of results. Can be overriden via HTTP query parameter (e.g. `...&maxResults=10`)
+### The configuration file
 
-### format
-The format of the results. Defaults to [JSON](#json) and can be one of the following:
+`config.yml` in the data directory is the configuration. Lookup reads it at startup, and every
+change over the API is written back to it before the request returns, so the file and the
+running server always agree. Two ways to change the configuration, with the same result:
 
-#### JSON
-Returns the result as JSON which includes highlighting tags in matched strings.
+* over the API, while Lookup runs;
+* by editing `config.yml` while Lookup is stopped, then starting it. Lookup only reads the file
+  at startup: a hand edit while it runs is overwritten by the next change over the API.
 
-#### JSON_RAW
-Returns the result as JSON without any highlighting tags.
+The file is written in one step (a temporary file moved over it), so a crash never leaves half a
+file. Comments in the file are not kept once Lookup rewrites it. If the file cannot be written
+(for example a read-only directory), the change fails with 500 and nothing is changed. An
+invalid file stops the start with all validation errors.
 
-#### JSON_FULL
-Returns the result as JSON with highlighted *and* non-highlighted strings.
+`GET /api/config` returns the same content as JSON. Clearing the index keeps the configuration;
+backing up or moving the data directory moves both.
 
-#### XML
-Returns the result as XML.
+The file has the three parts, each optional:
 
-### formatTemplate 
-When the selected format is [XML](#xml) you can provide the path to an *XSL* template to transform the result into any desired XML output.
+```yaml
+dataSources:
+  dbpedia:
+    mode: sparql
+    sparqlEndpoint: https://dbpedia.org/sparql
+search:
+  maxResults: 20
+fields:
+  label:
+    search:
+      queryByDefault: true
+    queries:
+      # Quote queries or use a block scalar (">"): in YAML, a "#" after a space
+      # starts a comment and would cut off the #VALUES# placeholder.
+      - "SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }"
+```
 
-### minScore
-The minimum score that a potential search result has to reach in order to be included in the result set. Can be overriden via HTTP query parameter (e.g. `...&minScore=10`).
+With one data source a query needs no `source`. With several, each query names the one it runs
+against, see [Data sources](#data-sources).
 
-### boostFormula 
-*[Optional]* An mathematical function that will be applied to result documents based on any numeric field indexed to that document.
+See [examples/](../examples) for complete files.
 
-### lookupFields
-A list of objects describing the query fields on which the searcher will operate. The objects consist of the following subfields:
+### Concurrent changes
 
-#### name
-The name of the field. The field name can be used as a query parameter.
+Changes run one at a time, so two requests at once never mix. To also prevent a lost update
+(two clients read the same version, the second write silently overwrites the first), send the
+`ETag` you read back in `If-Match`: if someone changed the resource in between, Lookup answers
+412 and changes nothing. Read again and apply your change to the current version.
+`If-None-Match: *` on a `PUT` only creates: if the field or data source already exists, Lookup
+answers 412 and changes nothing. Two Lookup processes
+cannot share a data directory: the second one does not start, because the index is locked.
 
-#### type
-The type of the field (see [Field Types](#field-types)).
+### Fields
 
-#### aliases
-A list of strings specifying alternative names for a field name
+`PUT /api/config/fields/label`:
 
-#### weight
-A numerical weight that is applied to a match on the respective field. E.g. can be used to express, that a match on a `title` field is worth more than a match on an `abstract` field. Can be overriden via HTTP query parameter using the field name followed by the string `Weight` (e.g. `...&labelWeight=true` when searching on the field `label`).
+```json
+{
+  "type": "text",
+  "search": {
+    "weight": 10,
+    "queryByDefault": true,
+    "highlight": true,
+    "aliases": ["name"]
+  },
+  "queries": [
+    {
+      "source": "dbpedia",
+      "query": "SELECT ?thing ?name WHERE { ?thing <http://www.w3.org/2000/01/rdf-schema#label> ?name . #VALUES# }"
+    }
+  ]
+}
+```
 
-#### highlight
-Denotes whether the result should include special html tags highlighting the match between the query string and the field value. Defaults to `false`. Can be overriden via HTTP query parameter using the field name followed by the string `Highlight` (e.g. `...&labelHighlight=true` when searching on the field `label`).
+* The name is in the path (and the key in `config.yml`), not in the body: letters, digits,
+  `_`, `.`, `-`, starting with a letter or `_`. A body with `name` is rejected with 400.
+* `type`: how values are stored and matched, see [Field types](#field-types). Default `text`.
+* `search`: default search behaviour, see [Search defaults](#search-defaults).
+* `queries`: SPARQL queries that fill the field, each with the data source it runs against
+  (`source`), see [indexing.md](./indexing.md). While there is only one data source, `source`
+  may be left out, and a query may be given as a plain string. May be empty, for fields that
+  are only searched (for example values written by an older Lookup).
 
-#### tokenize
-If `true`, the query string will be tokenized and each token will be matched against the field value of this field. Tokenization includes, for instance, splitting of input strings by whitespaces. If set to `false`, the input will be matched against the document fields as is. Defaults to `false`. Can be overriden via HTTP query parameter using the field name followed by the string `Tokenize` (e.g. `...&labelTokenize=true` when searching on the field `label`).
+The document URI is always stored in the field `id`. Define a field `id` (without queries) to
+make it searchable, for example with `type: uri` and `exact: true`.
 
-#### required
-If `true`, a match on this field is required. A document that has a match on any other field included in the search but does *not* have a match on this field, will be dropped from the result set even if it would have been included otherwise. Defaults to `false`. Can be overriden via HTTP query parameter using the field name followed by the string `Required` (e.g. `...&labelRequired=true` when searching on the field `label`).
+| Request | Effect |
+|---|---|
+| `GET /api/config/fields` | all fields by name, with `ETag` |
+| `GET /api/config/fields/{name}` | one field, with `ETag`; 404 if unknown |
+| `PUT /api/config/fields/{name}` | create the field (201 with `Location`) or replace it completely (200; omitted values are reset to defaults); 400 if invalid or a query names an unknown data source |
+| `DELETE /api/config/fields/{name}` | remove a field: 204; 404 if unknown |
 
-#### exact
-If `true`, a match on this field only counts if the field value matches the query string exactly. In that case, fuzzy and prefix matching will not be applied. Defaults to `false`. Can be overriden via HTTP query parameter using the field name followed by the string `Exact` (e.g. `...&labelExact=true` when searching on the field `label`).
+Invalid fields are rejected with all problems at once:
 
-#### allowPartialMatch
-Before matching against a field, the query string can be [tokenized](#tokenize). If [allowPartialMatch](#allowpartialmatch) is set to `false`, a field will only count as matched if all query tokens match the field. If `true`, the field will match if at least one query token matches the field. Can be overriden via HTTP query parameter using the field name followed by the string `AllowPartialMatch` (e.g. `...&labelAllowPartialMatch=true` when searching on the field `label`).
+```json
+{
+  "errors": ["label[1]: the query must project exactly two variables (document, value), it projects 3"],
+  "warnings": []
+}
+```
 
-#### queryByDefault
-If `true`, all queries sent with the [query](#query) parameter will be matched against this field.
+Successful writes return the stored field and warnings, for example about queries without
+`#VALUES#`:
 
-## Query Parameters
+```
+curl -X PUT http://localhost:8082/api/config/fields/comment -H 'Content-Type: application/json' \
+  -d '{"queries":["SELECT ?s ?c WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#comment> ?c . #VALUES# }"]}'
+```
 
-### query
-The most important parameter: the search query string. The query string will be matched against all fields configured as [queryByDefault](#querybydefault).
+A deleted field is no longer searched; its values stay in the documents until they are
+reindexed. Fields that exist in the index but are not defined are never searched.
 
-### [fieldName]
-Any configured field name can be used as a query parameter. The string specified with this parameter will only be matched against the respective field.
+### Search defaults
 
-### [fieldName]Weight
-Float value. See [weight](#weight).
+| Key | Default | Meaning |
+|---|---|---|
+| `weight` | `1` | Weight of matches in this field relative to other fields |
+| `queryByDefault` | `false` | The `query` parameter searches this field |
+| `required` | `false` | Documents must match in this field when it is searched |
+| `exact` | `false` | Only exact term matches, no prefix or fuzzy matches |
+| `tokenize` | `true` | Split the search text into words; `false` treats it as one term |
+| `allowPartialMatch` | `false` | A match on some of the words is enough |
+| `highlight` | `false` | Return highlighted values |
+| `aliases` | `[]` | Other parameter names that search this field |
 
-### [fieldName]Exact
-Boolean value. See [exact](#exact).
+Each can be overridden per request, see [Searching](#searching).
 
-### [fieldName]Required
-Boolean value. See [required](#required).
+### Field types
 
-### [fieldName]AllowPartialMatch
-Boolean value. See [allowPartialMatch](#allowpartialmatch).
+| Type | Stored and matched as |
+|---|---|
+| `text` | full text, split into words |
+| `string` | one exact, case-sensitive term per value |
+| `uri` | like `string`, for URIs |
+| `ngram` | character n-grams (3 to 5), for substring and autocomplete search |
+| `numeric` | a whole number (one per document), for range queries, sorting and the boost formula |
+| `time` | an ISO 8601 date or date-time (one per document), for range queries |
+| `geo` | a point, `lat,lon` or WKT `Point(lon lat)` (one per document), for distance queries |
+| `stored` | returned in results, not searchable |
+| `stored_sorted` | returned and sortable, not searchable |
+| `join` | URIs of other documents, for the `join` search parameter |
 
-### [fieldName]Tokenize
-Boolean value. See [tokenize](#tokenize).
+A type change applies to values written afterwards; rebuild the index to convert existing
+values.
 
-### [fieldName]Highlight
-Boolean value. See [highlight](#highlight).
+### Data sources
 
-### join
-Join can specify any indexed field. The search will then be executed normally but the initial result set will not be returned. Instead, Lucene will return all documents that have a value for the specified field equal to any document id in the initial result set (simplified Lucene join).
+A data source has a name of your choice. `PUT /api/config/dataSources/dbpedia`:
 
-### exactMatchBoost
-Float value. See [exactMatchBoost](#exactmatchboost)
+```json
+{
+  "mode": "sparql",
+  "sparqlEndpoint": "https://dbpedia.org/sparql"
+}
+```
 
-### prefixMatchBoost
-Float value. See [prefixMatchBoost](#prefixmatchboost)
+| `mode` | Needs | Reads from |
+|---|---|---|
+| `sparql` | `sparqlEndpoint` | a SPARQL endpoint |
+| `tdb` | `tdbPath` | an existing TDB2 database |
+| `tdb_build` | `tdbPath`, and `dataPath` or `collectionUri` | a TDB2 database that is cleared and loaded from the files at the start of every run |
+| `memory` | `dataPath` or `collectionUri` | the files, loaded into memory for every run (small data only) |
 
-### fuzzyMatchBoost
-Float value. See [fuzzyMatchBoost](#fuzzymatchboost)
+`dataPath` is an RDF file or a directory of `.ttl`, `.nt`, `.n3` files on the Lookup host;
+`collectionUri` is a Databus collection whose files are downloaded. Relative paths are resolved
+against the working directory.
 
-### fuzzyEditDistance
-Int value. See [fuzzyEditDistance](#fuzzyeditdistance)
+| Request | Effect |
+|---|---|
+| `GET /api/config/dataSources` | all data sources by name, with `ETag` |
+| `GET /api/config/dataSources/{name}` | one data source, with `ETag`; 404 if unknown |
+| `PUT /api/config/dataSources/{name}` | create (201 with `Location`) or replace (200) it; 400 if invalid; 409 if it would leave queries without `source` ambiguous |
+| `DELETE /api/config/dataSources/{name}` | remove it: 204; 404 if unknown; 409 while a query runs against it |
 
-### fuzzyPrefixLength
-Int value. See [fuzzyPrefixLength](#fuzzyprefixlength)
+Several data sources can fill the same index, even the same field: each query of a field names
+its data source with `source`, and values from all of them are merged per document URI. For
+example labels from DBpedia and codes from a local file:
 
-### maxResults
-See [maxResults](#maxresults)
+```yaml
+dataSources:
+  dbpedia:
+    mode: sparql
+    sparqlEndpoint: https://dbpedia.org/sparql
+  local:
+    mode: memory
+    dataPath: ./codes.ttl
+fields:
+  label:
+    type: text
+    search:
+      queryByDefault: true
+      weight: 10
+    queries:
+      - source: dbpedia
+        query: "SELECT ?s ?l WHERE { ?s <http://www.w3.org/2000/01/rdf-schema#label> ?l . #VALUES# }"
+  code:
+    # string: one exact term, so it is searched with exact and without tokenizing
+    type: string
+    search:
+      queryByDefault: true
+      weight: 5
+      exact: true
+      tokenize: false
+    queries:
+      - source: local
+        query: "SELECT ?s ?c WHERE { ?s <http://example.org/code> ?c . #VALUES# }"
+```
 
-### format
-See [format](#format)
+A query without `source` runs against the only data source; once there are several, Lookup
+refuses a second data source (409) until those queries name theirs. Index runs fail with 409
+while no data source is set.
 
-## Field Types
-When indexing and searching it is sometimes important to explicitly set the type of a field. This will keep the indexer from tokenizing URIs or allow it to run min/max queries on numeric values.
-The field type can be set to the following values:
+### Search settings
 
-### text
-The field will be indexed and tokenized, which is useful for indexing any text with multiple words. Search queries can then return matches for each word.
+| Key | Default | Meaning |
+|---|---|---|
+| `exactMatchBoost` | `10` | Boost for exact term matches |
+| `prefixMatchBoost` | `7` | Boost for prefix matches; 0 turns them off |
+| `fuzzyMatchBoost` | `1` | Boost for fuzzy matches; 0 turns them off |
+| `fuzzyEditDistance` | `2` | Edit distance of fuzzy matches (0 to 2) |
+| `fuzzyPrefixLength` | `2` | Leading characters that must match exactly in fuzzy matches |
+| `maxResults` | `100` | Results when a request does not say |
+| `maxResultsCap` | `0` | Upper limit for `maxResults`, also for request values; 0 = none |
+| `minScore` | `0` | Results with a lower score are left out |
+| `format` | `JSON` | `JSON`, `JSON_RAW`, `JSON_FULL` or `XML` |
+| `boostFormula` | none | Lucene expression over `score` and numeric fields, e.g. `score * ln(2 + population)` |
 
-### uri
-The field will be indexed but *not* tokenized or changed in any way. Useful for uris or other identifiers that should only match in its entirety. Uses the [UriAnalzyer](../src/main/java/org/dbpedia/lookup/indexer/UriAnalyzer.java).
+`GET /api/config/search` returns them; `PUT /api/config/search` replaces the block (omitted
+values are reset to their defaults). `GET /api/config` returns the whole configuration
+(`dataSources`, `search` and `fields`), as in `config.yml`. It cannot be replaced as a whole:
+change one part at a time.
 
-### string
-The field will be indexed but *not* tokenized. The field value will be indexed in its *lowercase* form. [StringPhraseAnalyzer](../src/main/java/org/dbpedia/lookup/indexer/StringPhraseAnalyzer.java).
+## Deprecated: `-c`
 
-### stored
-Creates a field that is stored but not indexed. No changes to the string are applied.
+`-c <file>` is still accepted, for existing installations, and logs a deprecation warning. If the
+data directory has no `config.yml` yet, the file is copied (translated, if it is a 1.x config)
+to `config.yml`, and from then on Lookup reads and writes `config.yml`. If `config.yml` exists,
+`-c` is ignored. Use `config.yml` instead.
 
-### ngram
-Uses the [NGramAnalyzer](../src/main/java/org/dbpedia/lookup/indexer/NGramAnalyzer.java) to tokenize strings into ngrams of lengths between 3 and 5 characters.
+### Lookup 1.x config files
 
-### numeric
-Saves the file as a numeric field. Numeric field can be used in arithmetic operations during query time. Additionally, numeric fields can be included as variables in the global boost formula
+A config file with other top-level keys (such as `lookupFields`, `indexPath`, `maxResults`) is
+read as a Lookup 1.x server config and translated, with a deprecation warning:
 
+* `lookupFields` become fields without queries, with their search values (an omitted `weight`
+  stays 0, as in 1.x);
+* the search values become the `search` block, with the 1.x defaults for omitted values
+  (`format` `XML`, 0 for numbers);
+* `indexPath`, `maxBufferedDocs`, `logInterval` and `formatTemplate` become startup options
+  unless given on the command line (`indexPath` replaces `index/` in the data directory);
+  static files are served from the config file's directory.
+
+Existing installations therefore start and search as before. To fill the fields with the new
+indexer, add a data source (`PUT /api/config/dataSources/{name}`) and `queries` to the fields
+(`PUT /api/config/fields/{name}`).
+
+A file written by an earlier 1.2 development version with a single `dataSource` key is refused
+at startup with a hint: rename it to `dataSources` and put the data source under a name.
+
+## Searching
+
+`GET /api/search` (or `POST` with a form body) searches the defined fields.
+
+| Parameter | Meaning |
+|---|---|
+| `query` | Search text for all fields with `queryByDefault` |
+| `<field>` | Search text for one field (or one of its aliases) |
+| `<field>Weight`, `<field>Required`, `<field>Exact`, `<field>Tokenize`, `<field>Highlight`, `<field>AllowPartialMatch` | Override the field's search defaults for this request |
+| `<field>Type` | Search the field as `numeric`, `time` or `geo` |
+| `join` | A `join` field: return the documents whose join values point to the matches |
+| `format`, `maxResults`, `minScore`, `exactMatchBoost`, `prefixMatchBoost`, `fuzzyMatchBoost`, `fuzzyEditDistance`, `fuzzyPrefixLength` | Override the search settings (`maxResults` is capped by `maxResultsCap`) |
+
+Example: `GET /api/search?query=berlin&type=City&typeExact=true&typeRequired=true` searches all
+default fields for "berlin" and only returns documents whose `type` is exactly `City`. To match
+a complete `string` value with spaces, add `<field>Tokenize=false`.
+
+Result (`format=JSON`):
+
+```json
+{"docs":[{"id":["http://dbpedia.org/resource/Berlin"],"label":["<B>Berlin</B>"],"score":["86.4"]}]}
+```
+
+`JSON_RAW` omits highlighting, `JSON_FULL` returns each value as `{"value": ..., "highlight": ...}`,
+`XML` returns XML, transformed with `--format-template` if given.
+
+`POST /api/search/refresh` reopens the searchers; only needed if the index files were changed
+from outside, since index operations refresh by themselves.

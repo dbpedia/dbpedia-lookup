@@ -1,100 +1,200 @@
+# Indexing
 
+Lookup fills its index by running the SPARQL queries of the defined fields against the
+configured data sources. Fields and data sources are set up as described in
+[server.md](./server.md); the full API reference is at `GET /api`.
 
-### Example Configuration
+A Lucene index is a collection of documents. Each document has an `id` (the URI of the
+resource) and fields with one or more values. A field's queries produce pairs of document URI
+and value; the indexer writes each value into the field of that document.
 
-A simple example [index configuration](../examples/indexing/dbpedia-resource-indexer.yml) looks as follows:
+## Field queries
+
+Each entry in a field's `queries` is a SPARQL `SELECT` query that projects exactly two named
+variables:
+
+1. the **first** variable is the document URI,
+2. the **second** is the value.
+
+The variable names are free. A field can have several queries (for example one per source
+property, or one per data source); their values are combined.
+
+Each query runs against the data source named by its `source`. While there is only one data
+source, `source` may be left out:
+
 ```yaml
-version: "1.0"
-indexMode: INDEX_SPARQL_ENDPOINT
-sparqlEndpoint: https://dbpedia.org/sparql
-indexFields:
-  - fieldName: label
-    documentVariable: resource
-    query: >
-      SELECT ?resource ?label WHERE {
-        {
-          ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
-          FILTER(lang(?label) = 'en')
-          #VALUES#
-        }
-      } 
-      LIMIT 10000
+fields:
+  label:
+    queries:
+      - source: dbpedia
+        query: "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . #VALUES# }"
+      - source: local
+        query: "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2004/02/skos/core#prefLabel> ?label . #VALUES# }"
 ```
 
-The configuration fields describe the following (some less important fields are not described here and can be found in the configurations sections below):
-
-* **indexMode:** In this example, we are indexing a knowledge graph using its SPARQL endpoint, hence index mode is set to INDEX_SPARQL_ENDPOINT.
-* **sparqlEndpoint:** Needs to be specified when *indexMode* is set to INDEX_SPARQL_ENDPOINT. In this example, this points to the SPARQL endpoint of the DBpedia knowledge graph
-* **indexFields:** The index fields are the core of a lookup indexer configuration. The conist of a list of index field objects that consist of the following:
-  * **fieldName:** The name of the field to be indexed. This is **also** the name of the variable in the query that will hold the field values
-  * **documentVariable:** The name of the variable in the query that will hold the ID of the target lucene document.
-  * **query:** The query describing the selection of document ID and field value from the target knowledge graph.
-  * the **#VALUES#** comment in the query: #VALUES# is a SPARQL comment and thus usually ignored. It acts as a placeholder for a SPARQL VALUES clause that gets inserted automatically when passing a list of URIs to the indexing process via the `values` parameter. This can be used to only retrieve bindings for a specific set of resources.
-
-### Testing the Queries
-
-Before running the indexer, it is best to test each query in order to rule out any bugs that might be hard to trace later on.
-
-Since this current example is configured to run queries against a SPARQL endpoint (index mode set to INDEX_SPARQL_ENDPOINT with [https://dbpedia.org/sparql](https://dbpedia.org/sparql)) we can simply test our queries via HTTP requests. The first configured query could be tested, by running
+Documents are identified by their URI, so values from different data sources end up in the same
+document when the URIs match.
 
 ```sparql
 SELECT ?resource ?label WHERE {
-  {
-    ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
-    FILTER(lang(?label) = 'en')
-    #VALUES#
-  }
-} 
-LIMIT 10000
+  ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+  FILTER(lang(?label) = 'en')
+  #VALUES#
+}
 ```
 
-against the [DBpedia SPARQL endpoint](https://dbpedia.org/sparql?default-graph-uri=http%3A%2F%2Fdbpedia.org&query=SELECT+%3Fcity+%3Flabel+WHERE+%7B%0D%0A++++++++%7B%0D%0A++++++++++%3Fcity+a+%3Chttp%3A%2F%2Fdbpedia.org%2Fontology%2FCity%3E+.%0D%0A++++++++++%3Fcity+%3Chttp%3A%2F%2Fwww.w3.org%2F2000%2F01%2Frdf-schema%23label%3E+%3Flabel+.%0D%0A++++++++++FILTER+%28LANG%28%3Flabel%29+%3D+%22en%22%29.%0D%0A++++++++%7D%0D%0A++++++%7D+LIMIT+10000&format=text%2Fhtml&timeout=30000&signal_void=on&signal_unconnected=on).
+Lookup checks the queries when a field is created or changed: it must parse, be a `SELECT`,
+not use `*`, and project exactly two variables. Errors name the field and the position of the
+query, e.g. `label[1]`.
 
-The result is a list of bindings with two entries. The first entry (*city*) will be used a document ID, while the second value (*label*) will be written to each respective document under the field *label*. A document created by this query could look like the following:
+### `#VALUES#`
+
+`#VALUES#` is a SPARQL comment, so the query also runs as it is. When an index run is
+restricted to some documents, Lookup replaces it with a `VALUES` clause on the first variable,
+e.g. `VALUES ?resource { <http://dbpedia.org/resource/Berlin> }`. Put it inside the `WHERE`
+block, after the triple patterns that bind the document variable.
+
+A query without `#VALUES#` is accepted with a warning: it cannot be restricted to single
+documents (see [Runs](#runs)).
+
+In YAML (`config.yml`), quote queries or use a block scalar (`>` or `|`): a `#`
+after a space starts a YAML comment and would cut off `#VALUES#` and everything after it.
+
+### Values and types
+
+Literal values are stored with their lexical form, URIs as they are. The field's `type` decides
+how a value is stored (see [server.md](./server.md#field-types)). `numeric`, `time` and `geo`
+keep one value per document; values that do not fit the type (e.g. `abc` for `numeric`) are
+skipped and counted in the run report's warnings.
+
+### Testing queries
+
+Run each query against its data source before adding it, for a SPARQL endpoint for example in
+its web interface. The result has two columns; the first becomes the document, the second the
+value. Without `#VALUES#` replaced, the query returns all pairs, so add a `LIMIT` while testing.
+
+## Runs
+
+All index operations wait for each other: they run one at a time, in the order they arrive.
+Each uses the configuration that was active when its request arrived; a field change during a
+run applies to the next one. When an operation finishes, the next search sees its result.
+
+Parameters are form fields (`application/x-www-form-urlencoded` or `multipart/form-data`) or
+query parameters. Lists are comma-separated, or the parameter is repeated.
+
+### `POST /api/index/run`
+
+| `values` | `fields` | Effect |
+|---|---|---|
+| given | — | Each listed document is removed and rebuilt from all fields. A document for which no query returns anything is removed. |
+| given | given | Only the named fields of the listed documents are replaced; their other fields stay. |
+| — | given | The named fields are replaced in all documents; other fields stay. |
+| — | — | Same as `rebuild`. |
 
 ```
-Document
-  id: 'http://dbpedia.org/resource/Berlin'
-  label: 'Berlin'
+# Reindex two documents
+curl -X POST http://localhost:8082/api/index/run \
+  --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"
+
+# Refill the field label everywhere
+curl -X POST http://localhost:8082/api/index/run -d fields=label
 ```
 
-A user searching for the string "Berl" over the field *label* will then be able to quickly retrieve the entire document, since the label field value partially matches the search string.
+A value that the queries no longer return is gone afterwards: reindexing replaces values, it
+does not add to them.
 
-## Configuration
+With `values`, a query without `#VALUES#` cannot be restricted:
 
-### indexPath
-The path of the target folder for the index structure (*absolute* or *relative to the configuration file*). This can be either an empty folder or a folder containing an already existing index structure.
+* if its field is named in `fields`, the request is rejected with 400 and nothing is indexed;
+* if `fields` is omitted, the query is skipped, its field keeps its values in those documents,
+  and the report contains a warning.
 
-### dataPath
-*[Optional]* This variable is only required when indexing the contents of RDF files. Points to the folder containing the files to index.
+Fields without queries are never emptied by a run, unless they are named in `fields`.
 
-### databasePath
-*[Optional]* This variable is only required when running with either build mode [BUILD_AND_INDEX_ON_DISK](#build_and_index_on_disk) or [INDEX_ON_DISK](#index_on_disk). Specifies the path of the on-disk graph database which is required for both modes.
+Rejected with 400, before anything is indexed: unknown field names, `values` that are not
+absolute URIs, and the form field `config` of Lookup 1.x. Rejected with 409: no data source.
 
-### sparqlEndpoint 
-*[Optional]* Only needs to be specified when [indexMode](#indexmode) is set to [INDEX_SPARQL_ENDPOINT](#index_sparql_endpoint). Specifies the target SPARQL endpoint URL.
+A data source that cannot be opened (for example an unreachable file) fails only the queries
+that run against it; the report shows the error for each of them.
 
-### indexMode
-Defines the indexing approach. Has to be one of [INDEX_IN_MEMORY](#index_in_memory), [BUILD_AND_INDEX_ON_DISK](#build_and_index_on_disk), [INDEX_ON_DISK](#index_on_disk) or [INDEX_SPARQL_ENDPOINT](#index_sparql_endpoint) (see enum [IndexMode](../src/main/java/org/dbpedia/lookup/config/IndexMode.java)). The index modes change the behaviour of the lookup indexer as follows:
+### `POST /api/index/rebuild`
 
-#### INDEX_IN_MEMORY
-The indexer loads the content of the RDF files defined at [dataPath](#datapath) into an in-memory graph database, which is then used to execute the configured SPARQL queries. Only works for small to medium files, since the index structure can eat up a lot of RAM.
+Removes all documents and runs all queries without restriction. Use it to fill a new index and
+after changing types or queries.
 
-#### BUILD_AND_INDEX_ON_DISK
-Similar to [INDEX_IN_MEMORY](#index_in_memory), but the graph database is created on-disk (see [TDB2](https://jena.apache.org/documentation/tdb2/)). This takes considerably more time and makes querying slower but can handle much larger files, since disk space is generally more abundant than memory. The on-disk graph database will be created at the path specified in *databasePath**
+### `POST /api/index/delete`
 
-#### INDEX_ON_DISK
-Same as [BUILD_AND_INDEX_ON_DISK](#build_and_index_on_disk) but skips the on-disk graph database creation step. This mode tries to load an existing on-disk graph database from [databasePath](#databasepath) as a SPARQL query target.
+Removes the documents listed in `values`. Response: `{"status":"success","documents":{"deleted":2}}`
+(the number of documents that existed).
 
-#### INDEX_SPARQL_ENDPOINT
-Runs the configured queries against the SPARQL endpoint URL specified in [sparqlEndpoint](#sparqlendpoint).
+### `POST /api/index/clear`
 
-### indexFields
-The index fields are the core of a lookup indexer configuration. The consist of a list of index field objects that have the following subfields:
+Removes all documents. Fields and settings are kept, also across restarts.
 
-#### fieldName
-The name of the field to be indexed. This is **also** the name of the variable in the query that will hold the field values
-#### documentVariable
-The name of the variable in the query that will hold the ID of the target lucene document. Has to match one of the binding variables selected in [query](#query).
-#### query
-The SPARQL select query describing the selection of document ID and field value from the target knowledge graph. The binding variables of the select query must contain variable names matching the values specified in [fieldName](#fieldname) and [documentVariable](#documentvariable).
+## Run report
+
+`run` and `rebuild` return (and log) what they did:
+
+```json
+{
+  "status": "partial",
+  "documents": { "written": 1250, "deleted": 3 },
+  "fields": [
+    { "name": "label", "queries": [
+        { "query": 0, "source": "dbpedia", "bindings": 1250, "durationMs": 840 },
+        { "query": 1, "source": "dbpedia", "bindings": 0, "durationMs": 12, "error": "QueryExceptionHTTP: Bad Request" } ] },
+    { "name": "type", "queries": [ { "query": 0, "source": "dbpedia", "skipped": true, "bindings": 0, "durationMs": 0 } ] }
+  ],
+  "warnings": ["type[0]: skipped, the query has no #VALUES# and cannot be restricted to the run's documents; the field keeps its values in those documents"],
+  "durationMs": 1320
+}
+```
+
+* `status`: `success`, or `partial` if a query failed. A failing query does not stop the run;
+  the other queries are indexed.
+* `documents.written`: documents created or replaced; `documents.deleted`: documents removed
+  because nothing was returned for them.
+* per field and query (by position in `queries`): the data source it ran against, result rows
+  written (`bindings`), duration, and the data source's error if it failed.
+
+## Example
+
+With [examples/ontology-files.yml](../examples/ontology-files.yml), which reads the ontology in
+`examples/indexing/data` into memory:
+
+```
+mkdir -p data && cp examples/ontology-files.yml data/config.yml
+java -jar lookup.jar --data ./data
+curl -X POST http://localhost:8082/api/index/rebuild
+curl "http://localhost:8082/api/search?query=biogas"
+```
+
+More examples: [dbpedia.yml](../examples/dbpedia.yml) (SPARQL endpoint, reindexing by
+resource), [wikidata-people.yml](../examples/wikidata-people.yml) (`time` and `geo` fields),
+[databus-collection.yml](../examples/databus-collection.yml) (`tdb_build` from a Databus
+collection).
+
+## Migrating from Lookup 1.x
+
+The 1.x index request carried an indexer config (`indexMode`, `sparqlEndpoint`, `indexFields`).
+It now lives in the Lookup configuration:
+
+| 1.x indexer config | Now |
+|---|---|
+| `indexMode: INDEX_SPARQL_ENDPOINT`, `sparqlEndpoint` | a data source with `mode: sparql` and `sparqlEndpoint` |
+| `indexMode: INDEX_ON_DISK`, `tdbPath` | a data source with `mode: tdb` and `tdbPath` |
+| `indexMode: BUILD_AND_INDEX_ON_DISK` | a data source with `mode: tdb_build` |
+| `indexMode: INDEX_IN_MEMORY` | a data source with `mode: memory` |
+| `indexFields[].fieldName`, `query` | a field of that name with the query in `queries` |
+| `indexFields[].documentVariable` | not needed: the first projected variable is the document |
+| `indexFields[].type` | the field's `type` |
+| form field `config` | removed; send only `values` and `fields` |
+
+Add the data source with `PUT /api/config/dataSources/{name}`, create or replace the fields
+with their queries with `PUT /api/config/fields/{name}`, then send index requests
+with only `values` and `fields`. Alternatively, write the data source and the fields with their
+queries into `config.yml` in the data directory while Lookup is stopped.
+
+A 1.x server config passed with `-c` is copied (translated) to `config.yml` in the data
+directory on the first start; after that, `config.yml` is the configuration and `-c` is ignored.
+With Docker, mount a directory at `/data` to keep it.

@@ -1,14 +1,18 @@
 package org.dbpedia.lookup.server;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Collection;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
-import org.apache.lucene.index.IndexWriter;
-import org.dbpedia.lookup.config.IndexConfig;
+import org.dbpedia.lookup.config.ConfigurationException;
+import org.dbpedia.lookup.config.ConfigurationStore;
+import org.dbpedia.lookup.config.LookupConfiguration;
 import org.dbpedia.lookup.indexer.LookupIndexer;
-import org.dbpedia.lookup.searcher.LookupSearcher;
+import org.dbpedia.lookup.indexer.RunReport;
 import org.eclipse.jetty.server.Request;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,142 +25,133 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.Part;
 
 /**
- * HTTP Servlet with handlers for the single lookup API request "/api/search"
- * Post-processes requests and sends the query to the LuceneLookupSearcher,
- * which translates requests into lucene queries
+ * {@code /api/index}: index runs ({@code run}, {@code rebuild}) and removing documents
+ * ({@code delete}, {@code clear}). Parameters ({@code values}, {@code fields}) come as
+ * multipart or URL-encoded form fields or as query parameters; each may be comma-separated or
+ * repeated. The configuration is never part of the request.
  */
 public class LookupIndexerServlet extends HttpServlet {
-	
-	final static Logger logger = LoggerFactory.getLogger(LookupIndexerServlet.class);
 
-	final static String PATH_RUN = "/run";
-	
-	final static String PATH_DELETE = "/delete";
+    private static final long serialVersionUID = 1L;
 
-	final static String PATH_CLEAR = "/clear";
-	
-	final static String FORM_FIELD_VALUES = "values";
+    private static final Logger logger = LoggerFactory.getLogger(LookupIndexerServlet.class);
 
-	final static String FORM_FIELD_CONFIG = "config";
+    static final String VALUES = "values";
 
-	private IndexWriter indexWriter;
+    static final String FIELDS = "fields";
 
-	private LookupIndexer indexer;
+    static final String CONFIG = "config";
 
-	private LookupSearcher searcher;
+    static final List<String> OPERATIONS = List.of("run", "rebuild", "delete", "clear");
 
-	@Override
-	public void init() throws ServletException {
-		indexer = (LookupIndexer)getServletContext().getAttribute("INDEXER");
-		searcher = (LookupSearcher)getServletContext().getAttribute("SEARCHER");
-	}
+    /** The paths this servlet serves below its mapping. */
+    static final List<String> SUBPATHS = OPERATIONS.stream().map(o -> "/" + o).collect(Collectors.toList());
 
-	@Override
-	public void destroy() {
-		try {
-			indexWriter.close();
-		} catch (IOException e) {
-			e.printStackTrace();
-		}
-		super.destroy();
-	}
+    private static final MultipartConfigElement MULTIPART = new MultipartConfigElement(
+            System.getProperty("java.io.tmpdir"), 16 * 1024 * 1024, 32 * 1024 * 1024, 1024 * 1024);
 
-	@Override
-	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
-		
-		String pathInfo = req.getPathInfo();
+    private ConfigurationStore store;
 
-		if(PATH_RUN.equals(pathInfo)) {
-			doRun(req, res);
-		}
+    private LookupIndexer indexer;
 
-		if(PATH_DELETE.equals(pathInfo)) {
-			doDrop(req, res);
-		}
-			
-		if(PATH_CLEAR.equals(pathInfo)) {
-			doClear(req, res);
-		}
-	}
+    @Override
+    public void init() throws ServletException {
+        store = (ConfigurationStore) getServletContext().getAttribute(LookupServer.ATTRIBUTE_STORE);
+        indexer = (LookupIndexer) getServletContext().getAttribute(LookupServer.ATTRIBUTE_INDEXER);
+    }
 
-	private void doDrop(HttpServletRequest req, HttpServletResponse res) throws IOException, ServletException {
-		// Set up the temporary directory for storing uploaded files
-		Path tempDirectory = Files.createTempDirectory("multipart");
-		MultipartConfigElement multipartConfigElement = new MultipartConfigElement(tempDirectory.toString());
+    @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String operation = Http.segment(req);
+        if (operation == null || !OPERATIONS.contains(operation)) {
+            Http.error(resp, HttpServletResponse.SC_NOT_FOUND,
+                    "unknown index operation, use POST /api/index/run, /rebuild, /delete or /clear");
+            return;
+        }
+        // The configuration active when the request arrives, also if it changes while waiting
+        LookupConfiguration snapshot = store.get();
+        try {
+            Map<String, List<String>> params = parameters(req);
+            if (params.containsKey(CONFIG)) {
+                throw new ConfigurationException(400, "config: index requests no longer carry a configuration; "
+                        + "define fields with PUT /api/config/fields/{name} and data sources with PUT /api/config/dataSources/{name}");
+            }
+            List<String> values = params.getOrDefault(VALUES, List.of());
+            List<String> fields = params.getOrDefault(FIELDS, List.of());
 
-		// Set the multipart configuration for the request
-		req.setAttribute(Request.__MULTIPART_CONFIG_ELEMENT, multipartConfigElement);
-		
-		// Get the files from the multipart form
-		Collection<Part> parts = req.getParts();
+            switch (operation) {
+                case "run":
+                    report(resp, indexer.run(snapshot, values, fields));
+                    break;
+                case "rebuild":
+                    report(resp, indexer.rebuild(snapshot));
+                    break;
+                case "delete":
+                    deleted(resp, indexer.delete(snapshot, values));
+                    break;
+                default:
+                    deleted(resp, indexer.clear(snapshot));
+                    break;
+            }
+        } catch (ConfigurationException e) {
+            Http.error(resp, e);
+        } catch (Exception e) {
+            logger.error("Index " + operation + " failed", e);
+            Http.error(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "index " + operation + " failed: " + e.getMessage());
+        }
+    }
 
-		String[] values = null;
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        resp.setHeader("Allow", "POST");
+        Http.error(resp, HttpServletResponse.SC_METHOD_NOT_ALLOWED, "index operations use POST");
+    }
 
-		// Process files
-		for (Part part : parts) {
-			String partName = part.getName();
-			byte[] partBytes = part.getInputStream().readAllBytes();
-			String partValue = new String(partBytes, java.nio.charset.StandardCharsets.UTF_8);
+    private static void report(HttpServletResponse resp, RunReport report) throws IOException {
+        Http.json(resp, HttpServletResponse.SC_OK, report);
+    }
 
-			if(FORM_FIELD_VALUES.equals(partName)) {
-				values = partValue.split(",");
-			}
-		}
+    private static void deleted(HttpServletResponse resp, int count) throws IOException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", RunReport.SUCCESS);
+        body.put("documents", Map.of("deleted", count));
+        Http.json(resp, HttpServletResponse.SC_OK, body);
+    }
 
-		
-		indexer.drop(values);
-		searcher.refresh();
-		res.setStatus(HttpServletResponse.SC_OK);
-	}
+    /** Collects parameters from multipart parts, the form body and the query string. */
+    static Map<String, List<String>> parameters(HttpServletRequest req) throws IOException {
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        String contentType = req.getContentType();
+        if (contentType != null && contentType.toLowerCase().startsWith("multipart/form-data")) {
+            req.setAttribute(Request.__MULTIPART_CONFIG_ELEMENT, MULTIPART);
+            try {
+                for (Part part : req.getParts()) {
+                    String value = new String(part.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    add(result, part.getName(), value);
+                }
+            } catch (ServletException | IllegalStateException e) {
+                throw new ConfigurationException(400, "the multipart body cannot be read: " + e.getMessage());
+            }
+        }
+        for (Map.Entry<String, String[]> entry : req.getParameterMap().entrySet()) {
+            for (String value : entry.getValue()) {
+                add(result, entry.getKey(), value);
+            }
+        }
+        return result;
+    }
 
-	private void doClear(HttpServletRequest req, HttpServletResponse res) {
-		indexer.clear();
-		searcher.refresh();
-		res.setStatus(HttpServletResponse.SC_OK);
-	}
-
-	private void doRun(HttpServletRequest req, HttpServletResponse res) throws IOException, ServletException {
-		// Set up the temporary directory for storing uploaded files
-		Path tempDirectory = Files.createTempDirectory("multipart");
-		MultipartConfigElement multipartConfigElement = new MultipartConfigElement(tempDirectory.toString());
-
-		// Set the multipart configuration for the request
-		req.setAttribute(Request.__MULTIPART_CONFIG_ELEMENT, multipartConfigElement);
-
-		// Get the files from the multipart form
-		Collection<Part> parts = req.getParts();
-
-		IndexConfig indexConfig = null;
-		String[] values = null;
-
-		// Process files
-		for (Part part : parts) {
-			String partName = part.getName();
-			byte[] partBytes = part.getInputStream().readAllBytes();
-			String partValue = new String(partBytes, java.nio.charset.StandardCharsets.UTF_8);
-
-			System.out.println("Form Field: " + part.getName());
-			System.out.println("Form Value: " + partValue);
-
-			if(FORM_FIELD_CONFIG.equals(partName)) {
-				indexConfig = IndexConfig.FromString(partValue);
-			}
-
-			if(FORM_FIELD_VALUES.equals(partName)) {
-				values = partValue.split(",");
-			}
-		}
-
-		indexer.run(indexConfig, values);
-		searcher.refresh();
-
-		// Respond to the request
-		res.setStatus(HttpServletResponse.SC_OK);
-	}
-
-
-	
-
-	
-
+    private static void add(Map<String, List<String>> result, String name, String value) {
+        List<String> list = result.computeIfAbsent(name, k -> new ArrayList<>());
+        if (CONFIG.equals(name)) {
+            list.add(value);
+            return;
+        }
+        for (String item : value.split(",")) {
+            String trimmed = item.trim();
+            if (!trimmed.isEmpty() && !list.contains(trimmed)) {
+                list.add(trimmed);
+            }
+        }
+    }
 }

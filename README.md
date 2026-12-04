@@ -14,57 +14,77 @@ In order to create a meaningful index structure, it is important to have a rough
 
 A Lucene index can be understood as a collection of documents. Each document has a unique ID and can have multiple fields with one or more values each. The document collection is indexed in a way that documents can be found by searching over the values of all or only some fields. The lookup indexer handles the process of converting a knowledge graph into such a document collection.
 
-## Quickstart Example
+## Quick start
 
-The [examples folder](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples) contains configuration files for a search index over a part of the **DBpedia knowledge graph** (using [https://dbpedia.org/sparql](https://dbpedia.org/sparql)). 
+Lookup is configured by one file, `config.yml`. It says where the data comes from and which
+fields the index has. This is a shortened version of [examples/dbpedia.yml](./examples/dbpedia.yml),
+a search over DBpedia labels:
 
-It contains 
+```yaml
+dataSources:
+  dbpedia:                      # a name of your choice
+    mode: sparql
+    sparqlEndpoint: https://dbpedia.org/sparql
 
-* a configuration file for the lookup server instance ([config.yml](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples/config.yml)) 
-* a configuration file for the indexing request ([dbpedia-resource-indexer.yml](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples/indexing/dbpedia-resource-indexer.yml))
-
-### Step 1
-Run a server instance using the provided configuration in [config.yml](https://github.com/dbpedia/dbpedia-lookup/tree/main/examples/config.yml).
-
-You can run the *"Launch Lookup Server"* setup from the [launch-config.json](../.vscode/launch.json) in Visual Studio Code.
-Alternatively, you can use maven to build a `.jar` file by issuing
-
-```
-mvn package
-```
-and then running the resulting `lookup-1.0-jar-with-dependencies.jar` file via
-```
-java -jar ./target/lookup-1.0-jar-with-dependencies.jar -c ../examples/config.yml
-```
-
-### Step 2
-
-Run the indexing process. Issue the following HTTP request:
-
-```
-curl --request POST \
-  --url http://localhost:8082/api/index/run \
-  --header 'Content-Type: multipart/form-data' \
-  --form config=@index-config.yml \
-  --form values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig,http://dbpedia.org/resource/Hamburg
+fields:
+  label:                        # a field of the index
+    type: text
+    search:
+      queryByDefault: true      # searched when a query names no field
+      highlight: true
+    queries:                    # the SPARQL query that fills the field
+      - >
+        SELECT ?resource ?label WHERE {
+          ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+          FILTER(lang(?label) = 'en')
+          #VALUES#
+        }
+        LIMIT 10000
 ```
 
-This will send and indexing request to the indexer API that will fetch indexable data for the specified resource URIs from the DBpedia knowledge graph
+Each query returns pairs: the first variable is the document (here a DBpedia resource), the
+second a value of the field. `#VALUES#` is where Lookup restricts the query to the resources
+of a run.
 
-### Step 3
-
-Subsequently, the following request should return a result with the DBpedia entry of the city Berlin.
+Start Lookup with the example. Configuration and index live in `./data`:
 
 ```
-curl http://localhost:8082/api/search?query=Ber
+mkdir -p data && cp examples/dbpedia.yml data/config.yml
+docker run -p 8082:8082 -v $(pwd)/data:/data ghcr.io/dbpedia/lookup:latest
+# or: java -jar lookup.jar
 ```
 
-## Configurations
+Index two resources, then search:
 
-There are two types of configuration files for lookup, each with their own documentation: 
+```
+curl -X POST http://localhost:8082/api/index/run \
+  --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"
+curl "http://localhost:8082/api/search?query=Ber"
+```
 
-* **Indexing Configuration:** [here](./doc/indexing.md).
-* **Server Configuration:** [here](./doc/server.md)
+The [examples folder](./examples) has more configurations: Wikidata, local RDF files and
+Databus collections.
+
+### Changing the configuration
+
+Edit `config.yml` while Lookup is stopped, or change it over HTTP while it runs; every change
+over HTTP is written back to the file. Open [http://localhost:8082/api](http://localhost:8082/api)
+in a browser for the API documentation, where you can also send the requests. The
+[server documentation](./doc/server.md) explains all settings.
+
+> The configuration and index endpoints work without authentication: make sure to only expose `/api/search` publicly.
+
+## Documentation
+
+* `GET /api` — the complete API reference (OpenAPI 3.1; HTML in a browser)
+* [Server](./doc/server.md): starting, options, fields, settings, searching, 1.x config files
+* [Indexing](./doc/indexing.md): field queries, `#VALUES#`, runs, the run report, migrating 1.x index requests
+
+Upgrading from 1.x: an existing `-c config.yml` still works (it is translated and copied to
+`data/config.yml`, with a deprecation warning). The Docker image now keeps configuration and
+index in `/data`; to keep using a mounted 1.x config, pass `-c /resources/config.yml` as the
+command.
+Index requests no longer carry a `config`; see [migrating](./doc/indexing.md#migrating-from-lookup-1x).
 
 ## Discussion
 
@@ -88,18 +108,8 @@ With a local Maven, `mvn package` writes `target/lookup-<version>-jar-with-depen
 
 Each [GitHub release](https://github.com/dbpedia/dbpedia-lookup/releases) has:
 
-* `lookup.jar`, the runnable server jar (`java -jar lookup.jar -c config.yml`), plus its checksum `lookup.jar.sha256`
+* `lookup.jar`, the runnable server jar (`java -jar lookup.jar`), plus its checksum `lookup.jar.sha256`
 * the image `ghcr.io/dbpedia/lookup:<version>`, for amd64 and arm64
 
 Download URL of the jar: `https://github.com/dbpedia/dbpedia-lookup/releases/download/<tag>/lookup.jar`
 
-Branches and images:
-
-* `dev` is the working branch. Every push builds `ghcr.io/dbpedia/lookup:dev`.
-* `main` holds released code only. Merge `dev` into `main` to prepare a release.
-
-To release:
-
-1. Set the new version in `pom.xml` on `dev` (for example `1.2.0`) and merge `dev` into `main`.
-2. Create a GitHub release on `main` with the tag `1.2.0` (or `v1.2.0`). The tag must match the `pom.xml` version, or the workflow stops.
-3. The [release workflow](.github/workflows/release.yml) attaches the jar to the release and pushes the images (`:1.2.0` and `:latest`; a pre-release does not move `:latest`).

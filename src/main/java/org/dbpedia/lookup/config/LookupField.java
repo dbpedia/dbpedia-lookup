@@ -103,6 +103,23 @@ public class LookupField {
 		this.tokenize = true;
 	}
 
+	/** The working copy of a field definition for one search request. */
+	public static LookupField from(FieldDefinition definition) {
+		SearchDefaults search = definition.search();
+		LookupField field = new LookupField();
+		field.name = definition.name();
+		field.type = definition.type();
+		field.weight = search.weight();
+		field.queryByDefault = search.queryByDefault();
+		field.isRequired = search.required();
+		field.isExact = search.exact();
+		field.tokenize = search.tokenize();
+		field.allowPartialMatch = search.allowPartialMatch();
+		field.highlight = search.highlight();
+		field.aliases = search.aliases().toArray(new String[0]);
+		return field;
+	}
+
 	public String[] getAliases() {
 		return aliases;
 	}

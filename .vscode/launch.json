@@ -10,15 +10,7 @@
             "request": "launch",
             "mainClass": "org.dbpedia.lookup.Main",
             "projectName": "lookup",
-            "args": "-c ./examples/config.yml"
-        },
-        {
-            "type": "java",
-            "name": "Launch Naked Lookup Server",
-            "request": "launch",
-            "mainClass": "org.dbpedia.lookup.Main",
-            "projectName": "lookup",
-            "args": "-c ./examples/config-nofields.yml"
+            "args": "--data ./data"
         }
     ]
 }

@@ -1,0 +1,26 @@
+# Index the files of a Databus collection: each run downloads them and loads them into a
+# TDB2 database at tdbPath (cleared first), then runs the queries against it.
+#
+#   mkdir -p data && cp examples/databus-collection.yml data/config.yml
+#   java -jar lookup.jar --data ./data
+#   curl -X POST http://localhost:8082/api/index/rebuild
+
+dataSources:
+  collection:
+    mode: tdb_build
+    collectionUri: https://databus.dbpedia.org/janfo/collections/lookup
+    tdbPath: ./tdb
+
+fields:
+  label:
+    type: text
+    search:
+      queryByDefault: true
+      highlight: true
+    queries:
+      - >
+        SELECT ?resource ?label WHERE {
+          ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+          FILTER(lang(?label) = 'de')
+          #VALUES#
+        }

@@ -1,0 +1,52 @@
+# People from Wikidata with name, birth date (type time) and birth place (type geo).
+#
+#   mkdir -p data && cp examples/wikidata-people.yml data/config.yml
+#   java -jar lookup.jar --data ./data
+#   curl -X POST http://localhost:8082/api/index/rebuild
+#
+# The location query has no #VALUES#: it cannot be restricted to single documents, so
+# runs with "values" skip it (and keep the stored locations); rebuilds and runs with
+# "fields=location" fill it.
+
+dataSources:
+  wikidata:
+    mode: sparql
+    sparqlEndpoint: https://query.wikidata.org/sparql
+
+fields:
+  label:
+    type: text
+    search:
+      queryByDefault: true
+      highlight: true
+    queries:
+      - >
+        SELECT ?person ?label WHERE {
+          ?person <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q5> ;
+                  <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+          FILTER(LANG(?label) = "en")
+          #VALUES#
+        }
+        LIMIT 1000
+
+  birthDate:
+    type: time
+    queries:
+      - >
+        SELECT ?person ?birthDate WHERE {
+          ?person <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q5> ;
+                  <http://www.wikidata.org/prop/direct/P569> ?birthDate .
+          #VALUES#
+        }
+        LIMIT 1000
+
+  location:
+    type: geo
+    queries:
+      - >
+        SELECT ?person ?location WHERE {
+          ?person <http://www.wikidata.org/prop/direct/P31> <http://www.wikidata.org/entity/Q5> ;
+                  <http://www.wikidata.org/prop/direct/P19> ?birthPlace .
+          ?birthPlace <http://www.wikidata.org/prop/direct/P625> ?location .
+        }
+        LIMIT 1000
