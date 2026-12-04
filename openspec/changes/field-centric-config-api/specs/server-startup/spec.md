@@ -29,7 +29,7 @@ Indexer tuning SHALL be set at startup only, through `--max-buffered-docs` and `
 - **THEN** the XML result is transformed with that template
 
 ### Requirement: Configuration file
-Lookup SHALL keep its configuration in `config.yml` in the data directory, in YAML with the optional top-level keys `dataSources`, `search` and `fields`, each in the structure of the API. Lookup SHALL read the file at startup; without it, Lookup SHALL start with no data sources, default search settings and no fields. After a restart, fields, settings and their `ETag`s SHALL be the same as before.
+Lookup SHALL keep its configuration in a file named exactly `config.yml` directly in the data directory (no other file name is read), in YAML with the optional top-level keys `dataSources`, `search` and `fields`, each in the structure of the API. Lookup SHALL read the file at startup; without it, Lookup SHALL start with no data sources, default search settings and no fields. After a restart, fields, settings and their `ETag`s SHALL be the same as before.
 
 #### Scenario: Restart keeps the configuration
 - **WHEN** a client sets fields and settings and Lookup is restarted with the same data directory

@@ -8,6 +8,7 @@ import java.util.Map;
 import org.dbpedia.lookup.config.ConfigurationException;
 import org.dbpedia.lookup.config.ConfigurationStore;
 import org.dbpedia.lookup.config.Json;
+import org.dbpedia.lookup.config.LookupConfiguration;
 import org.dbpedia.lookup.config.SearchSettings;
 import org.dbpedia.lookup.config.ValidationResult;
 
@@ -17,16 +18,18 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * {@code /api/config}: the whole configuration (read only, the content of {@code config.yml})
- * and the global search settings at {@code /api/config/search}. Data sources and fields live
- * below it, in {@link DataSourcesServlet} and {@link FieldsServlet}. A change only changes the
- * configuration.
+ * {@code /api/config}: the whole configuration (the content of {@code config.yml}; PUT replaces
+ * it, in JSON or YAML) and the global search settings at {@code /api/config/search}. Data sources
+ * and fields live below it, in {@link DataSourcesServlet} and {@link FieldsServlet}. A change
+ * only changes the configuration.
  */
 public class ConfigServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
     static final String SEARCH = "search";
+
+    static final String CONFIGURATION = "configuration";
 
     /** The paths this servlet serves below its mapping. */
     static final List<String> SUBPATHS = List.of("", "/" + SEARCH);
@@ -54,10 +57,7 @@ public class ConfigServlet extends HttpServlet {
     protected void doPut(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String part = Http.segment(req);
         if (part == null) {
-            resp.setHeader("Allow", "GET");
-            Http.error(resp, HttpServletResponse.SC_METHOD_NOT_ALLOWED,
-                    "change one part at a time: PUT /api/config/dataSources/{name}, PUT /api/config/search "
-                            + "or PUT /api/config/fields/{name}");
+            putConfiguration(req, resp);
             return;
         }
         if (!SEARCH.equals(part)) {
@@ -74,6 +74,30 @@ public class ConfigServlet extends HttpServlet {
             });
             Map<String, Object> response = new LinkedHashMap<>();
             response.put(SEARCH, stored);
+            response.put("warnings", warnings.getWarnings());
+            resp.setHeader("ETag", "\"" + Json.etag(stored) + "\"");
+            Http.json(resp, HttpServletResponse.SC_OK, response);
+        } catch (ConfigurationException e) {
+            Http.error(resp, e);
+        }
+    }
+
+    /**
+     * Replaces the whole configuration with a JSON or YAML body in the structure of
+     * {@code config.yml}. Omitted parts become empty or take their defaults.
+     */
+    private void putConfiguration(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        try {
+            LookupConfiguration configuration = Http.convert(Http.readJsonOrYamlObject(req, CONFIGURATION), CONFIGURATION,
+                    LookupConfiguration.class);
+            ValidationResult warnings = new ValidationResult();
+            LookupConfiguration stored = store.atomically(() -> {
+                Http.requirePreconditions(req, store.get());
+                warnings.merge(store.replace(configuration));
+                return store.get();
+            });
+            Map<String, Object> response = new LinkedHashMap<>();
+            response.put(CONFIGURATION, stored);
             response.put("warnings", warnings.getWarnings());
             resp.setHeader("ETag", "\"" + Json.etag(stored) + "\"");
             Http.json(resp, HttpServletResponse.SC_OK, response);

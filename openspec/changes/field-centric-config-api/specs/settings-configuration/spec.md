@@ -14,7 +14,7 @@ The configuration SHALL consist of three parts: `dataSources`, a map from a name
 - **THEN** the response has the keys `dataSources`, `search` and `fields` and no others
 
 ### Requirement: JSON request bodies
-Request bodies of the configuration endpoints SHALL be JSON (`Content-Type: application/json` or a `+json` type); another content type SHALL be rejected with 415. A JSON object with a duplicate key SHALL be rejected with 400. In both cases nothing SHALL be changed.
+Request bodies of the configuration endpoints SHALL be JSON (`Content-Type: application/json` or a `+json` type); `PUT /api/config` SHALL also accept YAML (`application/yaml`, `application/x-yaml`, `text/yaml`, `text/x-yaml` or a `+yaml` type). Another content type SHALL be rejected with 415. A JSON object with a duplicate key SHALL be rejected with 400. In both cases nothing SHALL be changed.
 
 #### Scenario: Not JSON
 - **WHEN** a client sends `PUT /api/config/fields/label` with `Content-Type: application/yaml`
@@ -68,13 +68,24 @@ Omitted search settings SHALL take defaults that give useful results: `exactMatc
 - **WHEN** a client sends `GET /api/config`
 - **THEN** Lookup responds with 200, the whole configuration as JSON and an `ETag`
 
-#### Scenario: No write on the root
-- **WHEN** a client sends `PUT /api/config`
-- **THEN** Lookup responds with 405 and a message that names the endpoints of the single parts
-
 #### Scenario: Read one data source
 - **WHEN** a client sends `GET /api/config/dataSources/dbpedia`
 - **THEN** Lookup responds with 200, that data source as JSON and an `ETag`
+
+### Requirement: Replacing the whole configuration
+`PUT /api/config` SHALL replace the whole configuration with the body, in the structure of `config.yml`. Parts left out SHALL become empty (`dataSources`, `fields`) or take their defaults (`search`). The body SHALL be validated as a whole; if it is invalid, Lookup SHALL respond with 400 and keep the previous configuration. On success Lookup SHALL respond with 200, `{"configuration": ..., "warnings": [...]}` and an `ETag`, and write the configuration to `config.yml`. `If-Match` SHALL work as for the single parts. Nothing SHALL be indexed.
+
+#### Scenario: Set up from a configuration file
+- **WHEN** a client sends `PUT /api/config` with `Content-Type: application/yaml` and the content of `examples/dbpedia.yml`
+- **THEN** Lookup responds with 200, `GET /api/config` returns that configuration, and `config.yml` in the data directory holds it
+
+#### Scenario: Replace everything
+- **WHEN** a field `label` and a data source exist and a client sends `PUT /api/config` with only a field `title`
+- **THEN** Lookup responds with 200, the only field is `title`, there are no data sources, and the search settings are the defaults
+
+#### Scenario: Invalid whole configuration
+- **WHEN** a client sends `PUT /api/config` with a query that names an unknown data source
+- **THEN** Lookup responds with 400 and the previous configuration is unchanged
 
 ### Requirement: Creating, replacing and deleting a data source
 `PUT /api/config/dataSources/{name}` SHALL create the data source (201 with `Location`) or replace it completely (200), with the same rules for the body, `If-Match` and `If-None-Match` as for fields. `DELETE /api/config/dataSources/{name}` SHALL remove it with 204, or respond with 404 if it does not exist.

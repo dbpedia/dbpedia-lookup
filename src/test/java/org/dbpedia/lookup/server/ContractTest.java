@@ -50,6 +50,14 @@ public class ContractTest {
         check("get", "/api", lookup.get("/api", "Accept", "text/html"));
         check("get", "/api", lookup.get("/api", "Accept", "image/png"));
 
+        // The whole configuration
+        check("put", "/api/config", lookup.put("/api/config", ConfigApiTest.WHOLE_JSON));
+        check("put", "/api/config", lookup.put("/api/config", ConfigApiTest.WHOLE_YAML, "application/yaml"));
+        check("put", "/api/config", lookup.put("/api/config", "fields: [\n", "application/yaml"));
+        check("put", "/api/config", lookup.put("/api/config", "x", "text/plain"));
+        check("put", "/api/config", lookup.putIfMatch("/api/config", "{}", "\"nope\""));
+        check("put", "/api/config", lookup.put("/api/config", "{}"));
+
         // Fields
         check("put", "/api/config/fields/{name}", lookup.putField(IndexingTest.ID_FIELD));
         check("put", "/api/config/fields/{name}", lookup.putField(IndexingTest.LABEL_FIELD));

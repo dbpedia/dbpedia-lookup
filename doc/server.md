@@ -29,9 +29,14 @@ data/
   index/       the Lucene index
 ```
 
+The configuration file must be called exactly `config.yml` and sit directly in the data
+directory: `./data/config.yml`, in the image `/data/config.yml`. Lookup reads no other file
+name (not `config.yaml`, not `dbpedia.yml`), so rename an example when you copy it.
+
 Without a `config.yml` Lookup has no data sources, default search settings and no fields, and
-searches return `{"docs":[]}` until something is indexed. To start from an example, copy it:
-`cp examples/dbpedia.yml data/config.yml`.
+searches return `{"docs":[]}` until something is indexed. To start from an example, copy it
+under that name: `cp examples/dbpedia.yml data/config.yml`. Or send it to a running Lookup:
+`PUT /api/config` (see [below](#the-configuration-file)).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -70,11 +75,27 @@ new queries or types to existing documents, run the index (see [indexing.md](./i
 
 `config.yml` in the data directory is the configuration. Lookup reads it at startup, and every
 change over the API is written back to it before the request returns, so the file and the
-running server always agree. Two ways to change the configuration, with the same result:
+running server always agree. Three ways to change the configuration, with the same result:
 
-* over the API, while Lookup runs;
+* the whole configuration at once, while Lookup runs: `PUT /api/config` with the content of a
+  configuration file, as YAML or JSON;
+* one part at a time over the API, while Lookup runs (data sources, search settings, fields);
 * by editing `config.yml` while Lookup is stopped, then starting it. Lookup only reads the file
   at startup: a hand edit while it runs is overwritten by the next change over the API.
+
+To set up a running Lookup from an example in one request:
+
+```
+curl -X PUT http://localhost:8082/api/config -H 'Content-Type: application/yaml' \
+  --data-binary @examples/dbpedia.yml
+```
+
+`PUT /api/config` replaces everything: parts left out of the body become empty (data sources,
+fields) or take their defaults (search settings). The body is validated as a whole; if it is
+invalid (400), the previous configuration stays. Use `--data-binary`, not `-d`: `-d` removes
+the line breaks that YAML needs. Nothing is indexed; run `POST /api/index/rebuild` afterwards.
+The response is `{"configuration": ..., "warnings": [...]}` with an `ETag`, and `If-Match`
+works as for the other parts.
 
 The file is written in one step (a temporary file moved over it), so a crash never leaves half a
 file. Comments in the file are not kept once Lookup rewrites it. If the file cannot be written
@@ -296,8 +317,8 @@ while no data source is set.
 
 `GET /api/config/search` returns them; `PUT /api/config/search` replaces the block (omitted
 values are reset to their defaults). `GET /api/config` returns the whole configuration
-(`dataSources`, `search` and `fields`), as in `config.yml`. It cannot be replaced as a whole:
-change one part at a time.
+(`dataSources`, `search` and `fields`), as in `config.yml`; `PUT /api/config` replaces it as a
+whole (see [The configuration file](#the-configuration-file)).
 
 ## Deprecated: `-c`
 

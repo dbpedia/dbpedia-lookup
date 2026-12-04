@@ -222,8 +222,9 @@ paths:
       description: |
         Returns the whole configuration with an `ETag`: the `dataSources`, the `search` settings
         and the `fields`. This is the content of `config.yml` in the data directory, so the
-        response can be saved as `config.yml` to set up another Lookup. Changes nothing. Each
-        part is changed on its own: `createOrReplaceDataSource`, `updateSearchSettings`, `createOrReplaceField`.
+        response can be saved as `config.yml` to set up another Lookup. Changes nothing. To
+        replace everything at once use `updateConfiguration`; to change one part,
+        `createOrReplaceDataSource`, `updateSearchSettings` or `createOrReplaceField`.
         The paths mirror this document: `/api/config/fields/label` is `fields.label`.
       responses:
         '200':
@@ -290,6 +291,124 @@ paths:
                       format: JSON
                       boostFormula: null
                     fields: {}
+    put:
+      tags: [Configuration]
+      operationId: updateConfiguration
+      summary: Replace the whole configuration.
+      description: |
+        Replaces the whole configuration with the body, in the structure of `config.yml` (and of
+        `getConfiguration`): `dataSources`, `search` and `fields`. Send JSON or YAML, for example
+        an existing `config.yml`. Parts left out become empty (`dataSources`, `fields`) or take
+        their defaults (`search`). The configuration is validated as a whole; if it is invalid,
+        nothing changes. The result is written to `config.yml` in the data directory.
+
+        Nothing is indexed: run `rebuildIndex` afterwards to fill the index with the new fields.
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigurationInput'
+            examples:
+              dbpedia:
+                summary: Labels from DBpedia
+                value:
+                  dataSources:
+                    dbpedia:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                  fields:
+                    label:
+                      type: text
+                      search:
+                        queryByDefault: true
+                        highlight: true
+                      queries:
+                        - "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = 'en') #VALUES# } LIMIT 10000"
+          application/yaml:
+            schema:
+              $ref: '#/components/schemas/ConfigurationInput'
+            examples:
+              dbpedia:
+                summary: The same configuration as YAML, as in config.yml
+                value: |
+                  dataSources:
+                    dbpedia:
+                      mode: sparql
+                      sparqlEndpoint: https://dbpedia.org/sparql
+                  fields:
+                    label:
+                      type: text
+                      search:
+                        queryByDefault: true
+                        highlight: true
+                      queries:
+                        - >
+                          SELECT ?resource ?label WHERE {
+                            ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+                            FILTER(lang(?label) = 'en')
+                            #VALUES#
+                          }
+                          LIMIT 10000
+      responses:
+        '200':
+          description: The configuration was replaced.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigurationResponse'
+              examples:
+                replaced:
+                  value:
+                    configuration:
+                      dataSources:
+                        dbpedia:
+                          mode: sparql
+                          sparqlEndpoint: https://dbpedia.org/sparql
+                      search:
+                        exactMatchBoost: 10
+                        prefixMatchBoost: 7
+                        fuzzyMatchBoost: 1
+                        fuzzyEditDistance: 2
+                        fuzzyPrefixLength: 2
+                        maxResults: 100
+                        maxResultsCap: 0
+                        minScore: 0
+                        format: JSON
+                        boostFormula: null
+                      fields:
+                        label:
+                          type: text
+                          search:
+                            weight: 1
+                            queryByDefault: true
+                            highlight: true
+                          queries:
+                            - source: dbpedia
+                              query: "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = 'en') #VALUES# } LIMIT 10000"
+                    warnings: []
+        '400':
+          description: The body is invalid. The previous configuration stays active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                unknownSource:
+                  value:
+                    errors: ["label[0]: unknown data source 'nope', define it with PUT /api/config/dataSources/nope or use one of [dbpedia]"]
+                    warnings: []
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/NotStored'
 
   /api/config/dataSources:
     get:
@@ -1568,6 +1687,19 @@ components:
           items:
             type: string
 
+    ConfigurationResponse:
+      type: object
+      description: The stored configuration after a replace, and warnings.
+      required: [configuration, warnings]
+      properties:
+        configuration:
+          $ref: '#/components/schemas/Configuration'
+        warnings:
+          type: array
+          description: Caveats about the configuration.
+          items:
+            type: string
+
     Configuration:
       type: object
       description: The whole configuration, as in `config.yml` in the data directory.
@@ -1584,6 +1716,24 @@ components:
         fields:
           type: object
           description: The fields by name, in the order they were defined.
+          additionalProperties:
+            $ref: '#/components/schemas/Field'
+
+    ConfigurationInput:
+      type: object
+      description: A whole configuration to store, as in `config.yml`. Every part is optional.
+      additionalProperties: false
+      properties:
+        dataSources:
+          type: object
+          description: The data sources by name.
+          additionalProperties:
+            $ref: '#/components/schemas/DataSource'
+        search:
+          $ref: '#/components/schemas/SearchSettings'
+        fields:
+          type: object
+          description: The fields by name.
           additionalProperties:
             $ref: '#/components/schemas/Field'
 
