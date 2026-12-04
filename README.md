@@ -16,43 +16,63 @@ A Lucene index can be understood as a collection of documents. Each document has
 
 ## Quick start
 
-Start Lookup (no config needed; its configuration file and index live in `./data`):
+Lookup is configured by one file, `config.yml`. It says where the data comes from and which
+fields the index has. This is a shortened version of [examples/dbpedia.yml](./examples/dbpedia.yml),
+a search over DBpedia labels:
+
+```yaml
+dataSources:
+  dbpedia:                      # a name of your choice
+    mode: sparql
+    sparqlEndpoint: https://dbpedia.org/sparql
+
+fields:
+  label:                        # a field of the index
+    type: text
+    search:
+      queryByDefault: true      # searched when a query names no field
+      highlight: true
+    queries:                    # the SPARQL query that fills the field
+      - >
+        SELECT ?resource ?label WHERE {
+          ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label .
+          FILTER(lang(?label) = 'en')
+          #VALUES#
+        }
+        LIMIT 10000
+```
+
+Each query returns pairs: the first variable is the document (here a DBpedia resource), the
+second a value of the field. `#VALUES#` is where Lookup restricts the query to the resources
+of a run.
+
+Start Lookup with the example. Configuration and index live in `./data`:
 
 ```
+mkdir -p data && cp examples/dbpedia.yml data/config.yml
 docker run -p 8082:8082 -v $(pwd)/data:/data ghcr.io/dbpedia/lookup:latest
 # or: java -jar lookup.jar
 ```
 
-Open [http://localhost:8082/api](http://localhost:8082/api) in a browser for the interactive API
-documentation, or fetch it as OpenAPI (`curl http://localhost:8082/api`). Then configure and fill
-the index over HTTP:
+Index two resources, then search:
 
 ```
-# 1. Where index runs read data from, under a name of your choice
-curl -X PUT http://localhost:8082/api/config/dataSources/dbpedia -H 'Content-Type: application/json' \
-  -d '{"mode":"sparql","sparqlEndpoint":"https://dbpedia.org/sparql"}'
-
-# 2. A field: how it is searched and which SPARQL query fills it, from which data source
-curl -X PUT http://localhost:8082/api/config/fields/label -H 'Content-Type: application/json' -d '{
-  "search": {"queryByDefault": true, "highlight": true},
-  "queries": [{"source": "dbpedia", "query": "SELECT ?resource ?label WHERE { ?resource <http://www.w3.org/2000/01/rdf-schema#label> ?label . FILTER(lang(?label) = \"en\") #VALUES# } LIMIT 1000"}]
-}'
-
-# The LIMIT keeps a rebuild bounded: without it, a rebuild would index every English label in DBpedia
-
-# 3. Index some resources
-curl -X POST http://localhost:8082/api/index/run   --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"
-
-# 4. Search
+curl -X POST http://localhost:8082/api/index/run \
+  --data-urlencode "values=http://dbpedia.org/resource/Berlin,http://dbpedia.org/resource/Leipzig"
 curl "http://localhost:8082/api/search?query=Ber"
 ```
 
-Every change is written to `data/config.yml`, which Lookup reads at the next start. Instead of
-steps 1 and 2 you can start with a configuration file: copy an example before starting, for
-example `cp examples/dbpedia.yml data/config.yml`. The [examples folder](./examples) has
-configurations for DBpedia, Wikidata, local RDF files and Databus collections.
+The [examples folder](./examples) has more configurations: Wikidata, local RDF files and
+Databus collections.
 
-The configuration endpoints are not authenticated: expose only `/api/search` publicly.
+### Changing the configuration
+
+Edit `config.yml` while Lookup is stopped, or change it over HTTP while it runs; every change
+over HTTP is written back to the file. Open [http://localhost:8082/api](http://localhost:8082/api)
+in a browser for the API documentation, where you can also send the requests. The
+[server documentation](./doc/server.md) explains all settings.
+
+> The configuration and index endpoints work without authentication: make sure to only expose `/api/search` publicly.
 
 ## Documentation
 
@@ -93,13 +113,3 @@ Each [GitHub release](https://github.com/dbpedia/dbpedia-lookup/releases) has:
 
 Download URL of the jar: `https://github.com/dbpedia/dbpedia-lookup/releases/download/<tag>/lookup.jar`
 
-Branches and images:
-
-* `dev` is the working branch. Every push builds `ghcr.io/dbpedia/lookup:dev`.
-* `main` holds released code only. Merge `dev` into `main` to prepare a release.
-
-To release:
-
-1. Set the new version in `pom.xml` on `dev` (for example `1.2.0`) and merge `dev` into `main`.
-2. Create a GitHub release on `main` with the tag `1.2.0` (or `v1.2.0`). The tag must match the `pom.xml` version, or the workflow stops.
-3. The [release workflow](.github/workflows/release.yml) attaches the jar to the release and pushes the images (`:1.2.0` and `:latest`; a pre-release does not move `:latest`).
