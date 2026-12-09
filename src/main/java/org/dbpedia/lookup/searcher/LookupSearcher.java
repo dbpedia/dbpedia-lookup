@@ -41,12 +41,11 @@ import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
-import org.apache.lucene.search.highlight.Fragmenter;
 import org.apache.lucene.search.highlight.Highlighter;
 import org.apache.lucene.search.highlight.InvalidTokenOffsetsException;
+import org.apache.lucene.search.highlight.NullFragmenter;
 import org.apache.lucene.search.highlight.QueryScorer;
 import org.apache.lucene.search.highlight.SimpleHTMLFormatter;
-import org.apache.lucene.search.highlight.SimpleSpanFragmenter;
 import org.apache.lucene.search.join.JoinUtil;
 import org.apache.lucene.search.join.ScoreMode;
 import org.dbpedia.lookup.Constants;
@@ -546,13 +545,12 @@ public final class LookupSearcher {
 
         QueryScorer scorer = new QueryScorer(query, name);
 
-        // used to markup highlighted terms found in the best sections of a text
+        // used to markup highlighted terms in the text
         Highlighter highlighter = new Highlighter(formatter, scorer);
 
-        // It breaks text up into same-size texts but does not split up spans
-        Fragmenter fragmenter = new SimpleSpanFragmenter(scorer);
-
-        highlighter.setTextFragmenter(fragmenter);
+        // Highlight the whole value: no fragments, and no cut after the default analysis limit
+        highlighter.setTextFragmenter(new NullFragmenter());
+        highlighter.setMaxDocCharsToAnalyze(value.length());
 
         try {
             return highlighter.getBestFragment(analyzer, name, value);

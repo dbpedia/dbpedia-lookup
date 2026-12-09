@@ -176,6 +176,39 @@ public class SearchApiTest {
     }
 
     @Test
+    public void highlightKeepsTheWholeValue() throws Exception {
+        String sentence = "A long label with many words before the match, long enough to be more than one "
+                + "highlighter fragment, and the word near its end is Potsdam, followed by a few more words.";
+        String huge = "word ".repeat(12000) + "Potsdam at the very end";
+        try (TestLookup highlighting = TestLookup.start()) {
+            highlighting.memoryDataSource(TestLookup.turtle("@prefix ex: <http://example.org/> .\n"
+                    + "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+                    + "ex:sentence rdfs:label \"" + sentence + "\" .\n"
+                    + "ex:huge rdfs:label \"" + huge + "\" .\n"));
+            highlighting.createField(IndexingTest.ID_FIELD);
+            highlighting.createField(LABEL.replace("\"queryByDefault\":true", "\"queryByDefault\":true,\"highlight\":true"));
+            assertEquals(200, highlighting.form("/api/index/rebuild").statusCode());
+
+            JsonNode json = highlighting.search("query", "potsdam");
+            JsonNode full = highlighting.search("query", "potsdam", "format", "JSON_FULL");
+
+            assertEquals(2, json.get("docs").size());
+            for (JsonNode doc : json.get("docs")) {
+                String expected = first(doc, "id").endsWith("sentence") ? sentence : huge;
+                String highlighted = first(doc, "label");
+                assertTrue(highlighted, highlighted.contains("<B>Potsdam</B>"));
+                assertEquals(expected, highlighted.replace("<B>", "").replace("</B>", ""));
+            }
+            for (JsonNode doc : full.get("docs")) {
+                JsonNode label = doc.get("label").get(0);
+                String highlighted = label.get("highlight").asText();
+                assertTrue(highlighted, highlighted.contains("<B>Potsdam</B>"));
+                assertEquals(label.get("value").asText(), highlighted.replace("<B>", "").replace("</B>", ""));
+            }
+        }
+    }
+
+    @Test
     public void xmlResultUsesTheFormatTemplate() throws Exception {
         Path template = Files.createTempFile("lookup", ".xsl");
         Files.writeString(template, "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
