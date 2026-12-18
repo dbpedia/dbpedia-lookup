@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map.Entry;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
+import org.apache.lucene.search.highlight.NullFragmenter;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.standard.StandardAnalyzer;
@@ -542,29 +542,32 @@ public final class LookupSearcher {
         return documentMap;
     }
 
-    private String highlightField(Query query, String name, String value) {
+private String highlightField(Query query, String name, String value) {
 
-        QueryScorer scorer = new QueryScorer(query, name);
+    QueryScorer scorer = new QueryScorer(query, name);
+    Highlighter highlighter = new Highlighter(formatter, scorer);
 
-        // used to markup highlighted terms found in the best sections of a text
-        Highlighter highlighter = new Highlighter(formatter, scorer);
+    // Prevent Lucene from splitting the field into snippets.
+    highlighter.setTextFragmenter(new NullFragmenter());
 
-        // It breaks text up into same-size texts but does not split up spans
-        Fragmenter fragmenter = new SimpleSpanFragmenter(scorer);
+    try {
+        // Analyze the complete field value.
+        highlighter.setMaxDocCharsToAnalyze(value.length());
 
-        highlighter.setTextFragmenter(fragmenter);
+        String highlightedValue = highlighter.getBestFragment(
+            analyzer,
+            name,
+            value
+        );
 
-        try {
-            return highlighter.getBestFragment(analyzer, name, value);
-        } catch (IOException | InvalidTokenOffsetsException e) {
-            System.out.println("hightlighting went wrong");
-            return value;
-        } catch (IllegalArgumentException e) {
-            System.err.println("hightlighting went wrong");
-            System.err.println(e);
-            return value;
-        }
+        // Return the original value if no matching term is highlighted.
+        return highlightedValue != null ? highlightedValue : value;
+
+    } catch (IOException | InvalidTokenOffsetsException e) {
+        System.err.println("Highlighting went wrong: " + e.getMessage());
+        return value;
     }
+}
 
     private long parseLongWithFallback(String val, long defaultValue) {
         long result;
