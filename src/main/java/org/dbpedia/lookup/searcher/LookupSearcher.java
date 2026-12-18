@@ -10,11 +10,11 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map.Entry;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.apache.lucene.search.highlight.NullFragmenter;
+
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.standard.StandardAnalyzer;
@@ -41,12 +41,11 @@ import org.apache.lucene.search.Query;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.TopDocs;
-import org.apache.lucene.search.highlight.Fragmenter;
 import org.apache.lucene.search.highlight.Highlighter;
 import org.apache.lucene.search.highlight.InvalidTokenOffsetsException;
+import org.apache.lucene.search.highlight.NullFragmenter;
 import org.apache.lucene.search.highlight.QueryScorer;
 import org.apache.lucene.search.highlight.SimpleHTMLFormatter;
-import org.apache.lucene.search.highlight.SimpleSpanFragmenter;
 import org.apache.lucene.search.join.JoinUtil;
 import org.apache.lucene.search.join.ScoreMode;
 import org.dbpedia.lookup.Constants;
@@ -57,7 +56,6 @@ import org.dbpedia.lookup.config.SearchSettings;
 import org.dbpedia.lookup.indexer.LookupIndex;
 import org.json.JSONArray;
 import org.json.JSONObject;
-
 /**
  * Constructs queries and runs searches on the lucene index
  *
@@ -541,34 +539,26 @@ public final class LookupSearcher {
 
         return documentMap;
     }
+        private String highlightField(Query query, String name, String value) {
 
-private String highlightField(Query query, String name, String value) {
+        QueryScorer scorer = new QueryScorer(query, name);
+        Highlighter highlighter = new Highlighter(formatter, scorer);
+        highlighter.setTextFragmenter(new NullFragmenter());
 
-    QueryScorer scorer = new QueryScorer(query, name);
-    Highlighter highlighter = new Highlighter(formatter, scorer);
+        try {
+            highlighter.setMaxDocCharsToAnalyze(value.length());
 
-    // Prevent Lucene from splitting the field into snippets.
-    highlighter.setTextFragmenter(new NullFragmenter());
+            String highlightedValue = highlighter.getBestFragment(analyzer, name, value);
+            return highlightedValue != null ? highlightedValue : value;
 
-    try {
-        // Analyze the complete field value.
-        highlighter.setMaxDocCharsToAnalyze(value.length());
-
-        String highlightedValue = highlighter.getBestFragment(
-            analyzer,
-            name,
-            value
-        );
-
-        // Return the original value if no matching term is highlighted.
-        return highlightedValue != null ? highlightedValue : value;
-
-    } catch (IOException | InvalidTokenOffsetsException e) {
-        System.err.println("Highlighting went wrong: " + e.getMessage());
-        return value;
+        } catch (IndexSearcher.TooManyClauses e) {
+            System.err.println("Highlighting skipped for field " + name + ": too many clauses");
+            return value;
+        } catch (IOException | InvalidTokenOffsetsException | IllegalArgumentException e) {
+            System.err.println("Highlighting went wrong: " + e.getMessage());
+            return value;
+        }
     }
-}
-
     private long parseLongWithFallback(String val, long defaultValue) {
         long result;
         try {
