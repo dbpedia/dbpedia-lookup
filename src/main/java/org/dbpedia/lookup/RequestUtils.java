@@ -1,8 +1,5 @@
 package org.dbpedia.lookup;
 
-import java.io.UnsupportedEncodingException;
-import java.net.URLDecoder;
-
 import jakarta.servlet.http.HttpServletRequest;
 
 public class RequestUtils {
@@ -15,12 +12,8 @@ public class RequestUtils {
 
 			if (result != null) {
 
-				try {
-					return URLDecoder.decode(result, "UTF-8");	
-					
-				} catch (UnsupportedEncodingException e) {
-					return result;
-				}
+				// Servlet containers already decode request parameters.
+				return result;
 			}
 		}
 

@@ -69,6 +69,15 @@ public class SearchApiTest {
     }
 
     @Test
+    public void encodedSearchParametersDoNotFail() throws Exception {
+        for (String value : new String[] { "100%25", "C%2B%2B", "%252B" }) {
+            assertEquals(200, lookup.get("/api/search?query=" + value).statusCode());
+        }
+        assertEquals(200, lookup.form("/api/search", "query", "100%").statusCode());
+        assertEquals(200, lookup.form("/api/search", "query", "C++").statusCode());
+    }
+
+    @Test
     public void emptyIndexReturnsNoDocs() throws Exception {
         try (TestLookup empty = TestLookup.start()) {
             HttpResponse<String> response = empty.get("/api/search?query=x");
